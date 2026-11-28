@@ -1,4 +1,3 @@
--- Levian Hub: UI "Game not support yet" + tombol Request game script
 local Players = game:GetService("Players")
 local TweenService = game:GetService("TweenService")
 local HttpService = game:GetService("HttpService")
@@ -8,7 +7,6 @@ local WEBHOOK = "https://discord.com/api/webhooks/1575117203991429192/ZK7TiZps6b
 local DISCORD = "https://discord.gg/Mc2YpMT2cF"
 local PLACE_ID = game.PlaceId
 
--- Simpan status "sudah request" selama sesi (anti spam)
 local env = (getgenv and getgenv()) or _G
 env.LevianRequested = env.LevianRequested or {}
 
@@ -18,7 +16,6 @@ local function tween(obj, t, props, style, dir)
 	return tw
 end
 
--- Parent GUI (aman untuk executor)
 local parent
 pcall(function() parent = gethui and gethui() end)
 if not parent then
@@ -58,7 +55,6 @@ boxStroke.Thickness = 1.5
 boxStroke.Transparency = 0.35
 boxStroke.Parent = box
 
--- Skala otomatis (PC / HP)
 local cam = workspace.CurrentCamera
 local vp = (cam and cam.ViewportSize) or Vector2.new(1280, 720)
 local uiScale = Instance.new("UIScale")
@@ -85,7 +81,6 @@ caption.TextColor3 = Color3.fromRGB(165, 155, 190)
 caption.Text = "Game ID: " .. tostring(PLACE_ID)
 caption.Parent = box
 
--- Tombol close kecil
 local close = Instance.new("TextButton")
 close.BackgroundTransparency = 1
 close.AnchorPoint = Vector2.new(1, 0)
@@ -98,8 +93,6 @@ close.Text = "X"
 close.AutoButtonColor = false
 close.Parent = box
 
--- Tombol "Request game script"
--- (gradient dipasang di Frame terpisah, supaya warna teks tidak ikut ter-gradient)
 local btn = Instance.new("TextButton")
 btn.AnchorPoint = Vector2.new(0.5, 0)
 btn.Position = UDim2.new(0.5, 0, 0, 70)
@@ -135,7 +128,6 @@ do
 	st.Parent = fill
 end
 
--- Label pengganti: "Already sent request"
 local done = Instance.new("TextLabel")
 done.AnchorPoint = Vector2.new(0.5, 0)
 done.Position = UDim2.new(0.5, 0, 0, 70)
@@ -173,7 +165,6 @@ local function showDone(animated)
 	end
 end
 
--- Salin link Discord
 local function copyDiscord()
 	local copier = setclipboard or toclipboard or (Clipboard and Clipboard.set)
 	if copier then
@@ -183,7 +174,6 @@ local function copyDiscord()
 	return false
 end
 
--- Kirim webhook (id game)
 local function sendWebhook()
 	local req = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
 	if not req then return false end
