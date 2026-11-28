@@ -232,11 +232,9 @@ close.MouseButton1Click:Connect(function()
 	gui:Destroy()
 end)
 
--- Kalau game ini sudah pernah di-request di sesi ini
 if env.LevianRequested[PLACE_ID] then
 	busy = true
 	showDone(false)
 end
 
--- Muncul dari atas
 tween(box, 0.6, {Position = UDim2.new(0.5, 0, 0, 56)}, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
