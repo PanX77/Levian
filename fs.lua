@@ -46,15 +46,14 @@ local cfg = {
 	dodgeMode = "Tween",
 	dodgeSpeed = 60,
 	dodgeMargin = 6,
-	bossName = "Boss",
+	bossName = "Zombie King,Sand Worm", -- boss names, comma separated (Colosseum / Sand Worm raid)
 	dodgeRed = true, -- also dodge flat red parts (lines), not only parts with a matching name
 	raidSelect = "Colosseum",
+	raidDiscard = false, -- raid reward screen: true = Discard, false = the ticket (claim the reward)
 	raidWait = 20, -- seconds to wait at a corner zone / statue
 	raidZones = "Capture,Corner", -- 75%: corner zones (names, comma separated)
 	raidAutoZones = true, -- 75%: also find the 4 round transparent corner areas by their shape
 	raidRocks = "Rock,Stone,Platform", -- 25%: rocks above the lava
-	raidMacros = {}, -- recorded raid picks (per raid name), replayed when joining
-	spyFilter = "World,Queue,Map,Difficulty,Challenge,Party,Raid,Dungeon", -- words a Remote Spy line must contain (empty = all)
 }
 pcall(function()
 	if isfile then
@@ -69,8 +68,8 @@ end)
 if type(cfg.challenges) ~= "table" then
 	cfg.challenges = {}
 end
-if type(cfg.raidMacros) ~= "table" then
-	cfg.raidMacros = {}
+if cfg.bossName == "Boss" then
+	cfg.bossName = "Zombie King,Sand Worm" -- old default
 end
 -- Auto Farm modes were renamed
 if cfg.flyMode == "Walking Circle" then
@@ -225,50 +224,6 @@ local function joinOnce()
 	return true, ("Campaign: %s / %s / %s"):format(tostring(cfg.map), tostring(cfg.difficulty), tostring(cfg.mode))
 end
 
--- the server may expect another spelling of the raid id: the ones below are tried in turn
-local RAID_ID_VARIANTS = {
-	SandWorm = { "SandWorm", "Sandworm", "Sand Worm", "sandworm", "Sand_Worm" },
-}
-local raidIdWorked = {}
-
-local function brief(...)
-	local t, out = table.pack(...), {}
-	for i = 1, math.min(t.n, 4) do
-		out[i] = type(t[i]) == "table" and "{...}" or tostring(t[i])
-	end
-	return table.concat(out, ",")
-end
-
-local function resolvePath(path)
-	local cur = game
-	for part in tostring(path):gmatch("[^%.]+") do
-		cur = cur and cur:FindFirstChild(part)
-	end
-	return (cur and cur ~= game) and cur or nil
-end
-
--- replays the calls recorded with "Record raid pick" (exactly what the game itself sent when you picked the raid)
-local function playMacro(entries)
-	local played = 0
-	for _, e in ipairs(entries) do
-		local rem = resolvePath(e.path)
-		if rem then
-			local args = e.args or {}
-			local n = tonumber(e.n) or #args
-			pcall(function()
-				if e.method == "InvokeServer" then
-					rem:InvokeServer(table.unpack(args, 1, n))
-				else
-					rem:FireServer(table.unpack(args, 1, n))
-				end
-			end)
-			played += 1
-			task.wait(0.35)
-		end
-	end
-	return played
-end
-
 local function joinRaidOnce()
 	local id = raidId()
 	if not id then
@@ -279,73 +234,26 @@ local function joinRaidOnce()
 		return false, "Raid remotes not found - in the lobby?"
 	end
 	local size = PARTY_SIZE[cfg.raidMode] or 1
-
-	-- what the server answers while we join (shown in the result message)
-	local seen, conns = {}, {}
-	for label, ev in pairs({ rq = r.rqEvent, ws = r.wsEvent }) do
-		conns[#conns + 1] = ev.OnClientEvent:Connect(function(...)
-			seen[#seen + 1] = label .. ":" .. brief(...)
-		end)
-	end
-	local function finish(ok, msg)
-		for _, c in ipairs(conns) do
-			c:Disconnect()
-		end
-		if #seen > 0 then
-			msg = msg .. " | server: " .. table.concat(seen, " ; "):sub(1, 160)
-		end
-		return ok, msg
-	end
-	local function enter()
-		local ok, res = pcall(function()
-			return r.rqFunc:InvokeServer("EnterQueue")
-		end)
-		return ok and res == true, ok and tostring(res) or ("error " .. tostring(res))
-	end
-	local function create()
-		task.wait(0.4)
-		r.rqEvent:FireServer("PartySizeSelected", size)
-		task.wait(0.3)
-		r.rqEvent:FireServer("Created")
-	end
-
-	-- 1) a pick recorded from the game itself
-	local macro = cfg.raidMacros[cfg.raid]
-	if type(macro) == "table" and #macro > 0 then
-		if playMacro(macro) == 0 then
-			return finish(false, "Recorded raid pick not found - record it again")
-		end
-		task.wait(0.4)
-		local ok, why = enter()
-		if not ok then
-			return finish(false, "EnterQueue rejected: " .. why)
-		end
-		create()
-		return finish(true, ("Raid: %s (recorded pick) / %s"):format(tostring(cfg.raid), tostring(cfg.raidMode)))
-	end
-
-	-- 2) guessed calls: difficulty first, the raid right before EnterQueue (the last pick wins)
+	-- the game's own order: SelectRaid, SetDifficulty, EnterQueue, SelectRaid, PartySizeSelected, Created
+	r.rqEvent:FireServer("SelectRaid", id)
+	task.wait(0.15)
 	r.wsEvent:FireServer("SetDifficulty", cfg.raidDifficulty)
-	task.wait(0.4)
-	local variants = { raidIdWorked[id] or id }
-	for _, v in ipairs(RAID_ID_VARIANTS[id] or {}) do
-		if v ~= variants[1] then
-			variants[#variants + 1] = v
-		end
+	task.wait(0.15)
+	local ok, res = pcall(function()
+		return r.rqFunc:InvokeServer("EnterQueue")
+	end)
+	if not ok then
+		return false, "EnterQueue error: " .. tostring(res)
 	end
-	local notes = {}
-	for _, rid in ipairs(variants) do
-		r.rqEvent:FireServer("SelectRaid", rid)
-		task.wait(0.5)
-		local ok, why = enter()
-		if ok then
-			raidIdWorked[id] = rid
-			create()
-			return finish(true, ("Raid: %s / %s / %s"):format(tostring(cfg.raid), tostring(cfg.raidDifficulty), tostring(cfg.raidMode)))
-		end
-		notes[#notes + 1] = ('"%s" -> %s'):format(rid, why)
+	if res ~= true then
+		return false, "EnterQueue rejected: " .. tostring(res)
 	end
-	return finish(false, ("EnterQueue rejected (%s): %s"):format(tostring(cfg.raidDifficulty), table.concat(notes, "; ")))
+	r.rqEvent:FireServer("SelectRaid", id) -- picked again right after EnterQueue
+	task.wait(0.1)
+	r.rqEvent:FireServer("PartySizeSelected", size)
+	task.wait(0.1)
+	r.rqEvent:FireServer("Created")
+	return true, ("Raid: %s / %s / %s"):format(tostring(cfg.raid), tostring(cfg.raidDifficulty), tostring(cfg.raidMode))
 end
 
 local function joinDungeonOnce()
@@ -1353,20 +1261,31 @@ local function splitNames(text)
 	return out
 end
 
+-- does the text contain one of the (normalised) names?
+local function nameHit(text, pats)
+	local n = norm(text)
+	for _, p in ipairs(pats) do
+		if n:find(p, 1, true) then
+			return true
+		end
+	end
+	return false
+end
+
 local bossCache, bossAt = false, 0
 local function bossExists()
 	if os.clock() - bossAt > 2 then
 		bossAt = os.clock()
 		bossCache = false
-		local pat = norm(cfg.bossName)
-		if pat == "" then
-			pat = "boss"
+		local pats = splitNames(cfg.bossName)
+		if #pats == 0 then
+			pats = { "boss" }
 		end
 		for _, h in ipairs(workspace:GetDescendants()) do
 			if h:IsA("Humanoid") and h.Health > 0 then
 				local m = h.Parent
 				if m and not Players:GetPlayerFromCharacter(m) then
-					if norm(m.Name):find(pat, 1, true) or norm(h.DisplayName):find(pat, 1, true) then
+					if nameHit(m.Name, pats) or nameHit(h.DisplayName, pats) then
 						bossCache = true
 						break
 					end
@@ -1681,7 +1600,7 @@ local function nearbyFlat(radius)
 end
 
 ---------------------------------------------------------------- auto raid (Colosseum)
--- Plays the boss phases by the boss health (the boss = the non-player Humanoid matching "Boss name contains",
+-- Plays the boss phases by the boss health (the boss = the non-player Humanoid matching "Boss names",
 -- otherwise the one with the most max health):
 --   75%  corner zones : visit each zone and stay until it is full (gone) or "Max wait" ran out, like Auto Rift.
 --                       Zones = parts with the given names + (optional) the 4 round transparent areas found by shape
@@ -1706,10 +1625,10 @@ do
 			return bossH
 		end
 		bossAt, bossH = os.clock(), nil
-		local pat, best = norm(cfg.bossName), 0
+		local pats, best = splitNames(cfg.bossName), 0
 		for _, h in ipairs(workspace:GetDescendants()) do
 			if h:IsA("Humanoid") and h.Health > 0 and h.Parent and not Players:GetPlayerFromCharacter(h.Parent) then
-				local byName = pat ~= "" and (norm(h.Parent.Name):find(pat, 1, true) or norm(h.DisplayName):find(pat, 1, true))
+				local byName = #pats > 0 and (nameHit(h.Parent.Name, pats) or nameHit(h.DisplayName, pats))
 				local score = h.MaxHealth + (byName and 1e12 or 0)
 				if score > best then
 					best, bossH = score, h
@@ -2003,6 +1922,10 @@ do
 		end
 	end
 
+	function RAID.isOn()
+		return running
+	end
+
 	function RAID.status()
 		local h = findBoss()
 		if not h then
@@ -2198,6 +2121,66 @@ local function clickScreen()
 	return true
 end
 
+-- Raid reward screen: a button with the text "Discard" and a second button WITHOUT text (a ticket icon = claim).
+-- Both must be on screen together (a lone "Discard" elsewhere, e.g. an inventory, is never pressed).
+local function scanRaidChoice()
+	local pg = localPG()
+	if not pg then
+		return nil
+	end
+	local cam = workspace.CurrentCamera
+	local maxW = (cam and cam.ViewportSize.X or 800) * 0.6
+	for _, gui in ipairs(pg:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled then
+			for _, d in ipairs(gui:GetDescendants()) do
+				if (d:IsA("GuiButton") or d:IsA("TextLabel")) and isShown(d) and norm(buttonLabel(d)) == "discard" then
+					local discardBtn = d:IsA("GuiButton") and d or d:FindFirstAncestorWhichIsA("GuiButton")
+					local container = (discardBtn or d).Parent
+					for _ = 1, 5 do
+						if not container or container == gui then
+							break
+						end
+						local best, bestScore
+						for _, b in ipairs(container:GetDescendants()) do
+							if b:IsA("GuiButton") and b ~= discardBtn and isShown(b) and buttonLabel(b) == ""
+								and not b:IsDescendantOf(discardBtn or d) and not d:IsDescendantOf(b)
+								and b.AbsoluteSize.X >= 20 and b.AbsoluteSize.X <= maxW then
+								local hasImage = (b:IsA("ImageButton") and b.Image ~= "") or b:FindFirstChildWhichIsA("ImageLabel", true) ~= nil
+								local score = (hasImage and 0 or 100000) + (b.AbsolutePosition - d.AbsolutePosition).Magnitude
+								if not bestScore or score < bestScore then
+									best, bestScore = b, score
+								end
+							end
+						end
+						if best then
+							return d, best
+						end
+						container = container.Parent
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local raidChoiceAt = 0
+local function raidChoiceStep() -- true = the reward screen is up (nothing else is done this round)
+	local discardEl, ticketEl = scanRaidChoice()
+	if not discardEl then
+		return false
+	end
+	if os.clock() - raidChoiceAt > 3 then
+		raidChoiceAt = os.clock()
+		local el = cfg.raidDiscard and discardEl or ticketEl
+		local ok = pressElement(el, function()
+			return not el.Parent or not isShown(el)
+		end)
+		noti("Raid reward", (cfg.raidDiscard and "Discard" or "Ticket (claim)") .. (ok and "" or " - could not press"), 3)
+	end
+	return true
+end
+
 local afterSeenAt, afterDoneAt, afterFailed, lastContinue, gaveUpAt, afterStage = nil, 0, false, 0, 0, nil
 local function stage(name, msg)
 	if afterStage ~= name then
@@ -2206,6 +2189,9 @@ local function stage(name, msg)
 	end
 end
 local function afterStep()
+	if not IN_LOBBY and (cfg.afterMatch ~= "Nothing" or RAID.isOn()) and raidChoiceStep() then
+		return
+	end
 	if cfg.afterMatch == "Nothing" then
 		afterSeenAt, afterStage = nil, nil
 		return
@@ -2345,7 +2331,7 @@ end
 -- reg: setting key -> menu control, tog: toggle name -> menu control, on: current state of the runtime toggles
 local reg, tog = {}, {}
 local on = { autoJoin = false, autoCard = false, autoBubble = false, autoRift = false, autoFarm = false, autoDodge = false, bossDodge = false, autoRaid = false }
-local SKIP = { pressMethod = true, raidMacros = true }
+local SKIP = { pressMethod = true }
 local function snapshot()
 	local copy = {}
 	for k, v in pairs(cfg) do
@@ -2379,198 +2365,6 @@ local function applyConfig(name)
 	end
 	save()
 	return true
-end
-
----------------------------------------------------------------- remote spy (map selection / queue)
--- Logs the remote calls sent by the game AND by this script, so you can pick a map by hand in the lobby and see
--- exactly what the game sends ("[game]"), then press Join Now and compare with what this script sends ("[script]").
--- Only lines that contain one of the "Filter words" are kept (empty filter = everything).
-local SPY = {}
-do
-	local hooked, orig, running = false, nil, false
-	local recOn, recRaw = false, {}
-	local pending, log = {}, {}
-	local LIMIT = 60
-
-	local function pathOf(i)
-		local parts, p = {}, i
-		while p and p ~= game do
-			table.insert(parts, 1, p.Name)
-			p = p.Parent
-		end
-		return table.concat(parts, ".")
-	end
-	local function ser(v, depth)
-		local t = typeof(v)
-		if t == "string" then
-			return string.format("%q", v)
-		elseif t == "Instance" then
-			return "<" .. v.ClassName .. " " .. pathOf(v) .. ">"
-		elseif t == "table" then
-			if (depth or 0) >= 2 then
-				return "{...}"
-			end
-			local out, n = {}, 0
-			for k, x in pairs(v) do
-				n += 1
-				if n > 8 then
-					out[#out + 1] = "..."
-					break
-				end
-				out[#out + 1] = (type(k) == "number" and "" or (tostring(k) .. "=")) .. ser(x, (depth or 0) + 1)
-			end
-			return "{" .. table.concat(out, ", ") .. "}"
-		end
-		return tostring(v)
-	end
-	local function line(c)
-		local args = {}
-		for i = 1, c.args.n do
-			args[i] = ser(c.args[i])
-		end
-		return string.format("[%s] %s:%s(%s)", c.mine and "script" or "game", pathOf(c.remote), c.method, table.concat(args, ", "))
-	end
-	local function keep(text)
-		local any, low = false, text:lower()
-		for w in tostring(cfg.spyFilter or ""):gmatch("[^,;|]+") do
-			w = (w:lower():gsub("^%s+", ""):gsub("%s+$", ""))
-			if w ~= "" then
-				any = true
-				if low:find(w, 1, true) then
-					return true
-				end
-			end
-		end
-		return not any
-	end
-
-	-- the hook only stores the raw call: no other work there, so the game's own call is never disturbed
-	local function install()
-		if hooked then
-			return true
-		end
-		pcall(function()
-			orig = hookmetamethod(game, "__namecall", (newcclosure or function(f) return f end)(function(self, ...)
-				if running or recOn then
-					local m = getnamecallmethod()
-					if (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
-						local cn = self.ClassName
-						if cn == "RemoteEvent" or cn == "RemoteFunction" then
-							local call = {
-								remote = self,
-								method = m,
-								args = table.pack(...),
-								mine = (checkcaller and checkcaller()) or false,
-							}
-							if running then
-								pending[#pending + 1] = call
-							end
-							if recOn then
-								recRaw[#recRaw + 1] = call
-							end
-						end
-					end
-				end
-				return orig(self, ...)
-			end))
-		end)
-		hooked = orig ~= nil
-		return hooked
-	end
-
-	local function flush()
-		while running do
-			while #pending > 0 do
-				local c = table.remove(pending, 1)
-				local ok, text = pcall(line, c)
-				if ok and keep(text) then
-					log[#log + 1] = text
-					if #log > LIMIT then
-						table.remove(log, 1)
-					end
-					noti("Spy", text:sub(1, 160), 5)
-				end
-			end
-			task.wait(0.25)
-		end
-	end
-
-	local function release()
-		if hooked and not running and not recOn then
-			hooked = false
-			pcall(hookmetamethod, game, "__namecall", orig) -- put the original back (the wrapper stays harmless if this fails)
-		end
-	end
-
-	function SPY.set(on)
-		if on then
-			if running then
-				return true
-			end
-			if not (hookmetamethod and getnamecallmethod) or not install() then
-				return false
-			end
-			running = true
-			task.spawn(flush)
-			return true
-		end
-		running = false
-		release()
-		pending = {}
-		return true
-	end
-	-- records what the game sends while you pick something by hand; stopping returns the "Select.../Set..." calls
-	-- (only plain strings/numbers/booleans) so they can be replayed later
-	function SPY.rec(on)
-		if on then
-			if not (hookmetamethod and getnamecallmethod) or not install() then
-				return false
-			end
-			recRaw, recOn = {}, true
-			return true
-		end
-		recOn = false
-		local out, lastKey = {}, nil
-		for _, c in ipairs(recRaw) do
-			local a1 = c.args[1]
-			if not c.mine and type(a1) == "string" and (a1:lower():find("^select") or a1:lower():find("^set")) then
-				local args, plain, parts = {}, true, {}
-				for i = 1, c.args.n do
-					local v = c.args[i]
-					local tv = type(v)
-					if tv == "string" or tv == "number" or tv == "boolean" then
-						args[i], parts[i] = v, tostring(v)
-					else
-						plain = false
-						break
-					end
-				end
-				local path = pathOf(c.remote)
-				local key = path .. "|" .. c.method .. "|" .. table.concat(parts, ",")
-				if plain and key ~= lastKey then
-					out[#out + 1] = { path = path, method = c.method, args = args, n = c.args.n }
-					lastKey = key
-				end
-			end
-		end
-		recRaw = {}
-		release()
-		return out
-	end
-	function SPY.last(n)
-		local out = {}
-		for i = math.max(#log - n + 1, 1), #log do
-			out[#out + 1] = log[i]
-		end
-		return out
-	end
-	function SPY.copy()
-		local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
-		return copy ~= nil and #log > 0 and pcall(copy, table.concat(log, "\n"))
-	end
-	function SPY.clear()
-		log = {}
-	end
 end
 
 ---------------------------------------------------------------- UI
@@ -2713,96 +2507,6 @@ tog.autoJoin = S2.CreateToggle({ Title = "Auto Join", Desc = "Retries every 20s;
 	end
 end)
 
-local SSpy = Page.CreateSection("SPY")
-local spyTog
-spyTog = SSpy.CreateToggle({ Title = "Remote Spy", Desc = "Logs remote calls: pick a map by hand and see what it sends", Default = false }, function(v)
-	if v and not SPY.set(true) then
-		noti("Spy", "This executor cannot hook remotes (no hookmetamethod)", 5)
-		if spyTog then
-			pcall(spyTog.SetValue, false)
-		end
-		return
-	end
-	if not v then
-		SPY.set(false)
-	end
-	UI.CreateNoti({ Title = "Remote Spy", Desc = v and "ON" or "OFF", ShowTime = 2 })
-end)
-SSpy.CreateBox({ Title = "Filter words", Default = cfg.spyFilter }, function(v)
-	cfg.spyFilter = tostring(v or "")
-	save()
-end)
-SSpy.CreateButton({ Title = "Show last calls" }, function()
-	local last = SPY.last(4)
-	noti("Spy", #last > 0 and table.concat(last, "\n"):sub(1, 400) or "No calls logged", 10)
-end)
-SSpy.CreateButton({ Title = "Copy log" }, function()
-	noti("Spy", SPY.copy() and "Log copied" or "Nothing to copy", 3)
-end)
-SSpy.CreateButton({ Title = "Clear log" }, function()
-	SPY.clear()
-	noti("Spy", "Log cleared", 2)
-end)
-
-local SRec = Page.CreateSection("RAID PICK")
-local recTog, recording = nil, false
-recTog = SRec.CreateToggle({ Title = "Record raid pick", Desc = "Pick the Raid above, turn this on, pick the same raid by hand in the game, turn it off", Default = false }, function(v)
-	if v then
-		if cfg.raid == "None" then
-			noti("Raid pick", "Select a Raid in the list above first", 4)
-			if recTog then
-				pcall(recTog.SetValue, false)
-			end
-		elseif not SPY.rec(true) then
-			noti("Raid pick", "This executor cannot hook remotes (no hookmetamethod)", 5)
-			if recTog then
-				pcall(recTog.SetValue, false)
-			end
-		else
-			recording = true
-			noti("Raid pick", "Recording - now pick " .. tostring(cfg.raid) .. " (and the difficulty) by hand in the game", 6)
-		end
-		return
-	end
-	if not recording then
-		return
-	end
-	recording = false
-	local entries = SPY.rec(false)
-	if entries and #entries > 0 then
-		cfg.raidMacros[cfg.raid] = entries
-		save()
-		noti("Raid pick", ("Saved %d calls for %s"):format(#entries, cfg.raid), 5)
-	else
-		noti("Raid pick", "No raid pick calls were seen", 5)
-	end
-end)
-SRec.CreateButton({ Title = "Clear recorded pick" }, function()
-	cfg.raidMacros[cfg.raid] = nil
-	save()
-	noti("Raid pick", "Cleared for " .. tostring(cfg.raid), 3)
-end)
-SRec.CreateButton({ Title = "Find raid names" }, function()
-	local found, seenN = {}, {}
-	local function scan(root)
-		if not root then
-			return
-		end
-		for _, d in ipairs(root:GetDescendants()) do
-			local n = d.Name:lower()
-			if n:find("colosseum", 1, true) or n:find("sandworm", 1, true) or (n:find("sand", 1, true) and n:find("worm", 1, true)) then
-				local label = (d.Parent and d.Parent.Name or "?") .. "/" .. d.Name .. " (" .. d.ClassName .. ")"
-				if not seenN[label] and #found < 10 then
-					seenN[label] = true
-					found[#found + 1] = label
-				end
-			end
-		end
-	end
-	scan(RS)
-	scan(game:GetService("Players").LocalPlayer:FindFirstChild("PlayerGui"))
-	noti("Raid names", #found > 0 and table.concat(found, " | ") or "Nothing found", 12)
-end)
 end
 
 local PageF = Main.CreatePage({ Page_Name = "Farm Setting", Page_Title = "Farm Setting" })
@@ -2894,7 +2598,7 @@ do
 		cfg.dodgeRed = v and true or false
 		save()
 	end)
-	reg.bossName = SDg.CreateBox({ Title = "Boss name contains", Default = cfg.bossName }, function(v)
+	reg.bossName = SDg.CreateBox({ Title = "Boss names (comma separated)", Default = cfg.bossName }, function(v)
 		cfg.bossName = tostring(v or "")
 		save()
 	end)
@@ -3032,6 +2736,10 @@ do
 		cfg.raidSelect = v
 		save()
 	end)
+	reg.raidDiscard = SRa.CreateToggle({ Title = "Discard", Desc = "On: choose Discard on the reward screen. Off: choose the ticket (claim)", Default = cfg.raidDiscard }, function(v)
+		cfg.raidDiscard = v and true or false
+		save()
+	end)
 	reg.raidWait = SRa.CreateSlider({ Title = "Max wait per zone / statue (s)", Min = 5, Max = 60, Default = tonumber(cfg.raidWait) or 20 }, function(v)
 		cfg.raidWait = v
 		save()
@@ -3059,7 +2767,7 @@ do
 			noti("Raid", table.concat(names, " | "), 10)
 		end
 	end)
-	SRa.CreateLabel({ Title = "Boss name: Farm Setting > Boss name contains (empty = the boss with the most health)." })
+	SRa.CreateLabel({ Title = "Boss names: Farm Setting > Boss names (Zombie King = Colosseum, Sand Worm). Empty = the boss with the most health." })
 end
 
 local PageS = Main.CreatePage({ Page_Name = "Settings", Page_Title = "Settings" })
@@ -3174,7 +2882,7 @@ if autoName ~= "" and store.configs[autoName] then
 	end)
 end
 
-UI.CreateNoti({ Title = "Final Swarm v28", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
+UI.CreateNoti({ Title = "Final Swarm v30", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
 
 -- Auto Minimize: hide the window like the "-" button does (the X logo stays and reopens it)
 if cfg.autoMinimize then
