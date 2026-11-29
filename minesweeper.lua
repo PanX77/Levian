@@ -1,6 +1,12 @@
 --[[
 	Levian Hub - bLockerman's Minesweeper
 	Auto Farm: minesweeper solver + flag mines + walk to safe blocks.
+
+	- Mines can't be read from the client. The bot deduces them from the revealed numbers
+	  and only acts on what is CERTAIN.
+	- The avatar only walks over opened blocks, then steps on blocks that are certainly safe.
+	- Flags: PlaceFlag needs a token that changes every session. The script reads it from the game
+	  itself (needs an executor with filtergc).
 ]]
 
 ---------------------------------------------------------------- load UI
@@ -25,13 +31,13 @@ local LP = Players.LocalPlayer
 local F = {
 	Run = false,
 	Busy = false,
-	Guess = false,
-	Human = true,
+	Guess = false, -- guess when stuck (risky)
+	Human = true, -- walking style: randomized route and target
 	Flagging = true,
-	PassFlags = true,
-	FlagRange = 12,
+	PassFlags = true, -- allow walking over flagged blocks (shorter routes)
+	FlagRange = 12, -- stud
 	Delay = 0.15,
-	CellSize = 5,
+	CellSize = 5, -- size of 1 cell (studs)
 	failed = {},
 	AutoEvent = false, -- press "Yes" on the event round vote
 	AutoSecret = false, -- spam "Yes" until the secret event vote shows up
@@ -40,8 +46,9 @@ local F = {
 	pressing = false,
 	abort = false, -- set by the watchdog when the game ends/restarts: all walking and flagging stops
 	WatchBusy = false,
-	firedAt = {},
-	firedCount = {},
+	firedAt = {}, -- cell key -> time PlaceFlag was last fired on it
+	firedCount = {}, -- cell key -> times PlaceFlag was fired on it this game (max 2)
+	-- manual solver (ESP + auto-flag)
 	ManualSafe = true,
 	ManualBomb = true,
 	ManualHalf = true,
@@ -53,6 +60,7 @@ local F = {
 }
 
 ---------------------------------------------------------------- settings (JSON)
+-- saved to: Levian Hub/<PlayerName>-minesweeper.json
 local SETTINGS_KEYS = {
 	"Guess", "Human", "Flagging", "PassFlags", "FlagRange", "Delay",
 	"AutoEvent", "AutoSecret", "ScreenClick",
@@ -76,6 +84,7 @@ local function loadSettings()
 	end
 end
 
+-- debounced: sliders fire many times while dragging, the file is written once
 local function saveSettings()
 	if not F.settingsReady then
 		return
@@ -100,9 +109,10 @@ local function saveSettings()
 end
 
 loadSettings()
-local flagTemplate
+local flagTemplate -- PlaceFlag arguments (the part is swapped when used)
 
-----------------------------------------------------------------
+---------------------------------------------------------------- util
+-- this game names instances with many newlines; replace them with "¶" to keep logs tidy
 local function path(i)
 	local ok, n = pcall(function()
 		return i:GetFullName()
@@ -160,6 +170,8 @@ local function push(line)
 end
 
 ---------------------------------------------------------------- token
+-- the real flag token: an upvalue of the game's own ReplicatedFirst.MouseControl closure that references "PlaceFlag"
+-- (needs filtergc; same technique as the open-source solver)
 local function findFlagToken()
 	if not filtergc then
 		return nil
@@ -184,6 +196,8 @@ local function findFlagToken()
 	return nil
 end
 
+-- make sure Auto Farm has the flag arguments: read the game's own token (retried every 2s until the game's
+-- code is loaded; no test shots, no guessing).
 local nextTokenTry = 0
 local function ensureTemplate()
 	if flagTemplate or os.clock() < nextTokenTry then
@@ -197,9 +211,9 @@ local function ensureTemplate()
 	end
 end
 
----------------------------------------------------------------- AUTO FARM
-local proveMines
-local guessTiles
+---------------------------------------------------------------- AUTO FARM (minesweeper solver)
+local proveMines -- set by the Manual module: mines proven by the stronger solver (key -> part)
+local guessTiles -- set by the Manual module: safe / lowest-risk tiles in the same order as the Manual ESP
 local DIRS = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } }
 local function dirs()
 	if not F.Human then
@@ -227,6 +241,7 @@ local function flagged(part)
 	return part:FindFirstChildWhichIsA("Model") ~= nil
 end
 
+-- the cell size follows the board (some themes/modes use other tile sizes)
 local function syncCellSize()
 	local f = workspace:FindFirstChild("Flag")
 	local parts = f and f:FindFirstChild("Parts")
@@ -236,6 +251,10 @@ local function syncCellSize()
 	end
 end
 
+-- Reads a tile exactly like the Manual solver does, with NO colors, so it works on every board theme:
+--   no NumberGui      -> unopened ("flag" if it carries a flag Model)
+--   NumberGui text    -> "" = 0, "1".."8" = clue; "X" or anything else = treated like a flag (never walked on)
+-- state: flag | num | unk | pending (flag fired, not visible yet)
 local function makeCell(p)
 	local x = math.floor(p.Position.X / F.CellSize + 0.5)
 	local z = math.floor(p.Position.Z / F.CellSize + 0.5)
@@ -256,7 +275,7 @@ local function makeCell(p)
 	if c.state == "unk" then
 		local t = F.firedAt[c.key]
 		if t and os.clock() - t < 6 then
-			c.state = "pending"
+			c.state = "pending" -- flag fired, not visible yet: counts as a mine, never walkable
 		end
 	end
 	return c
@@ -295,6 +314,7 @@ local function nbrs(B, c)
 	return out
 end
 
+-- solver: basic rule + subset rule. Only marks what is CERTAIN.
 local function solve(B)
 	local cons = {}
 	for _, c in ipairs(B.list) do
@@ -399,6 +419,7 @@ local function curCell(B)
 	return B.cells[ckey(math.floor(hrp.Position.X / F.CellSize + 0.5), math.floor(hrp.Position.Z / F.CellSize + 0.5))]
 end
 
+-- cancel the current walk immediately
 local function stopWalking()
 	local char = LP.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -410,6 +431,7 @@ local function stopWalking()
 	end
 end
 
+-- wait until the stepped block opens (checks every 0.02s) instead of a fixed delay
 local function waitRevealed(cell)
 	local t0 = os.clock()
 	while F.Run and not F.abort and os.clock() - t0 < 0.6 do
@@ -432,10 +454,11 @@ local function moveTo(cell, straight)
 	local tx, tz = cell.part.Position.X, cell.part.Position.Z
 	local thr = 1.2
 	if F.Human then
+		-- slightly off-center (max 0.3 stud), still far from the cell edge
 		tx += (math.random() - 0.5) * 0.6
 		tz += (math.random() - 0.5) * 0.6
 		if straight then
-			thr = 2.2
+			thr = 2.2 -- straight path: continue to the next cell without stopping at the center
 		end
 	end
 	local t0 = os.clock()
@@ -453,6 +476,8 @@ local function moveTo(cell, straight)
 	return false
 end
 
+-- walk through opened cells (4 directions) to a neighbor matching pred, then step on it.
+-- Always the nearest; route and ties are randomized in Human mode.
 local function stepToward(B, cur, pred)
 	if F.abort then
 		return false
@@ -484,6 +509,7 @@ local function stepToward(B, cur, pred)
 	if #cands == 0 then
 		return false
 	end
+	-- always the nearest route; if several are equally near, pick randomly (human-like mode)
 	local best, ties = dist[cands[1].c.key], {}
 	for _, cd in ipairs(cands) do
 		if dist[cd.c.key] == best then
@@ -514,6 +540,7 @@ local function stepToward(B, cur, pred)
 	return true, pick.n
 end
 
+-- flag: reuse the arguments learned from the last manual PlaceFlag, only swapping the part
 local function getFlagRemote()
 	local ok, r = pcall(function()
 		return game:GetService("ReplicatedStorage").Events.FlagEvents.PlaceFlag
@@ -526,6 +553,7 @@ end
 local function cellKeyOf(part)
 	return ckey(math.floor(part.Position.X / F.CellSize + 0.5), math.floor(part.Position.Z / F.CellSize + 0.5))
 end
+-- PlaceFlag toggles/replaces on an already flagged cell, so each cell gets at most 2 fires per game
 local function fireFlag(part)
 	local remote = getFlagRemote()
 	if F.abort or not remote or not flagTemplate then
@@ -554,6 +582,8 @@ local function waitFlag(part, t)
 	end
 	return false
 end
+-- like the Manual auto-flag: fire PlaceFlag straight at the tile (no walking, no second shot);
+-- a tile that does not show a flag is not tried again until the next game
 local function flagCell(B, cell, src)
 	if F.abort then
 		return false
@@ -568,6 +598,7 @@ local function flagCell(B, cell, src)
 	if F.abort then
 		return false
 	end
+	-- maybe the token changed: read it again and, if it differs, shoot once more
 	local tk = findFlagToken()
 	if tk and tostring(flagTemplate[2]) ~= tk then
 		flagTemplate = { n = 3, [2] = tk, [3] = true }
@@ -583,6 +614,7 @@ local function flagCell(B, cell, src)
 	return false
 end
 
+-- nearest unflagged mine (within range)
 local function pickMine(mineK, pos, maxDist)
 	local best, bd
 	for key, m in pairs(mineK) do
@@ -597,6 +629,8 @@ local function pickMine(mineK, pos, maxDist)
 	return best
 end
 
+-- watchdog: sets F.abort the moment the game ends or restarts (teleport, death, board reset),
+-- so every walk/flag in progress stops instead of running on stale data
 local function watchdog()
 	local lastPos, lastRev, lastCheck
 	while F.Run do
@@ -610,7 +644,7 @@ local function watchdog()
 		else
 			local pos = hrp.Position
 			if lastPos and (pos - lastPos).Magnitude > 20 then
-				F.abort = true
+				F.abort = true -- teleported (walking is only ~2 studs per 0.1s)
 			end
 			lastPos = pos
 		end
@@ -625,7 +659,7 @@ local function watchdog()
 					end
 				end
 				if lastRev and n < lastRev then
-					F.abort = true
+					F.abort = true -- opened cell count dropped: the board was reset
 				end
 				lastRev = n
 			end
@@ -650,7 +684,7 @@ local function farmLoop()
 	F.Busy = true
 	resetFlags()
 	local notified, lastRevealed, tplSeen = false, 0, flagTemplate
-	local quick = false
+	local quick = false -- true after stepping: continue without delay
 	while F.Run do
 		if quick then
 			task.wait()
@@ -659,7 +693,7 @@ local function farmLoop()
 		end
 		quick = false
 		if F.abort then
-			F.abort = false
+			F.abort = false -- the watchdog saw the game end/restart: everything in progress already stopped
 			stopWalking()
 		end
 		local char = LP.Character
@@ -675,6 +709,7 @@ local function farmLoop()
 			continue
 		end
 
+		-- new game (opened cell count dropped) or new template: reset failed-flag records
 		local nRev = 0
 		for _, c in ipairs(B.list) do
 			if revealed(c) then
@@ -712,6 +747,8 @@ local function farmLoop()
 		end
 		local canFlag = F.Flagging and flagTemplate ~= nil
 		local acted, stepped = false, false
+
+		-- 1) flag every proven mine within range, nearest first (no walking, like the Manual auto-flag)
 		if canFlag then
 			for _ = 1, 8 do
 				if not F.Run or F.abort then
@@ -728,6 +765,7 @@ local function farmLoop()
 			end
 		end
 
+		-- 2) walk to the nearest safe block
 		cur = curCell(B)
 		if F.Run and not F.abort and cur and standable(cur) and next(safeK) then
 			local okStep, tgt = stepToward(B, cur, function(n)
@@ -745,6 +783,8 @@ local function farmLoop()
 
 		if F.Run and not acted then
 			cur = curCell(B)
+			-- Same choice as the Manual solver: tiles it proves safe first, then (only if "Guess when stuck" is on) the
+			-- lowest mine-risk tile, i.e. the blue guess, nearest first. The first tile that can be reached is used.
 			if cur and standable(cur) and guessTiles then
 				local list = guessTiles()
 				if list then
@@ -791,7 +831,7 @@ local function farmLoop()
 	F.Busy = false
 end
 
----------------------------------------------------------------- EVENT VOTES
+---------------------------------------------------------------- EVENT VOTES (auto "Yes")
 local okV, VIM = pcall(function()
 	return game:GetService("VirtualInputManager")
 end)
@@ -805,6 +845,8 @@ local lblEvent = nil
 local function trim(t)
 	return (tostring(t):gsub("^%s+", ""):gsub("%s+$", ""))
 end
+
+-- cache of "Yes" buttons (TextButton, or a TextLabel inside a GuiButton), kept up to date by events
 local yesBtns = {}
 local YES_TEXT = { yes = true, join = true, accept = true }
 local function yesTarget(d)
@@ -839,6 +881,8 @@ end
 PlayerGui.DescendantAdded:Connect(function(d)
 	task.defer(onGuiAdded, d)
 end)
+
+-- really visible on screen (every ancestor visible/enabled, non-zero size)
 local function shown(g)
 	local node = g
 	while node and node ~= game do
@@ -853,6 +897,7 @@ local function shown(g)
 	return g:IsDescendantOf(PlayerGui) and g.AbsoluteSize.X > 0 and g.AbsoluteSize.Y > 0
 end
 
+-- visible text of the prompt that holds this Yes button: the highest ancestor that contains only this Yes button
 local function promptText(btn)
 	local top, node = btn.Parent, btn.Parent
 	while node and node:IsA("GuiObject") do
@@ -912,11 +957,15 @@ local function realClick(btn)
 		VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
 	end)
 end
+
+-- "x/y votes required." -> x, y
 local function voteCount(txt)
 	local a, b = txt:match("(%d+)%s*/%s*(%d+)%s*votes")
 	return tonumber(a), tonumber(b)
 end
 
+-- press Yes: signal and real click alternate every 0.05s until the prompt closes, the vote is full,
+-- or "You can't back out now." shows up
 local function pressYes(btn, kind)
 	local hasSignal = (firesignal or getconnections) ~= nil
 	local startCur
@@ -936,8 +985,10 @@ local function pressYes(btn, kind)
 			return true
 		end
 		if i >= 3 and cur and startCur and cur > startCur then
-			return true
+			return true -- the count went up after at least two attempts: the vote is in
 		end
+		-- signal = the game's own button handler is called directly: nothing is touched on screen.
+		-- A real click (VirtualInputManager) only when "Screen click backup" is on, or when no signal API exists.
 		local viaSignal = hasSignal and (not F.ScreenClick or i % 2 == 1)
 		local p, s = btn.AbsolutePosition, btn.AbsoluteSize
 		push(("  %s attempt %d via %s | pos %.0f,%.0f size %.0f,%.0f | votes %s/%s"):format(
@@ -955,15 +1006,16 @@ end
 
 local function promptMatches(txt)
 	if txt == "" or txt:find("kick", 1, true) then
-		return false
+		return false -- never vote on a votekick prompt
 	end
 	local ek = F.EventKw:lower()
 	return ek ~= "" and txt:find(ek, 1, true) ~= nil
 end
 
-local seenAt = {}
-local done = {}
+local seenAt = {} -- btn -> time the matching prompt was first seen
+local done = {} -- btn -> true once the vote went through (reset when the prompt hides or restarts at 0)
 
+-- Auto join event: presses "Yes" when the event round vote is on screen
 local function eventLoop(interval)
 	while F.AutoEvent do
 		for btn in pairs(yesBtns) do
@@ -972,7 +1024,7 @@ local function eventLoop(interval)
 			elseif shown(btn) then
 				local txt = promptText(btn)
 				if done[btn] and voteCount(txt) == 0 then
-					done[btn] = nil
+					done[btn] = nil -- a new vote started on the same prompt
 				end
 				if promptMatches(txt) and not txt:find("back out", 1, true) and not done[btn] then
 					if not seenAt[btn] then
@@ -998,6 +1050,8 @@ local function eventLoop(interval)
 	end
 end
 
+-- Auto join secret event: spams the event vote's Yes button all the time, even while it is hidden,
+-- so the vote is already pressed the moment it opens. Votekick buttons are never touched.
 local function isVoteYes(btn)
 	local ok, nm = pcall(path, btn)
 	nm = ok and nm:lower() or ""
@@ -1027,7 +1081,7 @@ local function secretLoop()
 					end
 				else
 					seenAt[btn], done[btn] = nil, nil
-					signalClick(btn)
+					signalClick(btn) -- hidden: spam only the click signal (no real click on the screen)
 				end
 			end
 		end
@@ -1035,7 +1089,9 @@ local function secretLoop()
 	end
 end
 
----------------------------------------------------------------- MANUAL 
+---------------------------------------------------------------- MANUAL (solver ESP + auto-flag)
+-- Ported from the open-source bLockerman's Minesweeper solver (scriptblox) and adapted to this UI.
+-- Exact deductions first, then exhaustive enumeration of every frontier group to get mine probabilities.
 local Teams = game:GetService("Teams")
 local startManual, stopManual, resetManualToken
 local lblMBoard, lblMNext, lblMFlag
@@ -1634,30 +1690,39 @@ local Main = UI.CreateMain({ Title = "Levian Hub - bLockerman's Minesweeper" })
 
 -- "About Us": bigger, centered heading. The library's label has no size/alignment option, so the label is
 -- restyled after it is created. The library puts its ScreenGui in CoreGui (or gethui / PlayerGui), so look in all.
+local function findLevianGui()
+	local hosts = { game:GetService("CoreGui"), LP:FindFirstChildOfClass("PlayerGui") }
+	if gethui then
+		table.insert(hosts, 2, gethui())
+	end
+	for _, host in ipairs(hosts) do
+		local gui = host and host:FindFirstChild("Levian Hub GUI")
+		if gui then
+			return gui
+		end
+	end
+	return nil
+end
+
 local function styleHeading(text)
 	pcall(function()
-		local hosts = { game:GetService("CoreGui"), LP:FindFirstChildOfClass("PlayerGui") }
-		if gethui then
-			table.insert(hosts, 2, gethui())
+		local gui = findLevianGui()
+		if not gui then
+			return
 		end
-		for _, host in ipairs(hosts) do
-			local gui = host and host:FindFirstChild("Levian Hub GUI")
-			if gui then
-				for _, d in ipairs(gui:GetDescendants()) do
-					if d:IsA("TextLabel") and d.Text == text then
-						d.Position = UDim2.new(0, 0, 0, 0)
-						d.Size = UDim2.new(1, 0, 1, 0)
-						d.TextSize = 24
-						d.Font = Enum.Font.GothamBold
-						d.TextXAlignment = Enum.TextXAlignment.Center
-						d.TextYAlignment = Enum.TextYAlignment.Center
-						d.TextTruncate = Enum.TextTruncate.None
-						if d.Parent and d.Parent:IsA("Frame") then
-							d.Parent.Size = UDim2.new(1, 0, 0, 52)
-						end
-						return
-					end
+		for _, d in ipairs(gui:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Text == text then
+				d.Position = UDim2.new(0, 0, 0, 0)
+				d.Size = UDim2.new(1, 0, 1, 0)
+				d.TextSize = 24
+				d.Font = Enum.Font.GothamBold
+				d.TextXAlignment = Enum.TextXAlignment.Center
+				d.TextYAlignment = Enum.TextYAlignment.Center
+				d.TextTruncate = Enum.TextTruncate.None
+				if d.Parent and d.Parent:IsA("Frame") then
+					d.Parent.Size = UDim2.new(1, 0, 0, 52)
 				end
+				return
 			end
 		end
 	end)
@@ -1675,6 +1740,194 @@ AS.CreateButton("Copy Link", function()
 	else
 		UI.CreateNoti({ Title = "Failed", Desc = "Executor has no setclipboard", ShowTime = 3 })
 	end
+end)
+
+---------------------------------------------------------------- About Us: server status
+local TeleportService = game:GetService("TeleportService")
+
+-- server uptime as H:MM:SS (hours are not capped, e.g. 121:20:43)
+local function serverTime()
+	local t = math.floor(workspace.DistributedGameTime)
+	return ("%d:%02d:%02d"):format(t // 3600, (t % 3600) // 60, t % 60)
+end
+
+-- Roblox gives a client no API for the server region, so: ask the join service for this server's IP, then
+-- look that IP up. Depends on the executor's request function; returns nil when it cannot be found.
+local function fetchRegion()
+	local req = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+	if not req or game.JobId == "" then
+		return nil
+	end
+	local okR, res = pcall(req, {
+		Url = "https://gamejoin.roblox.com/v1/join-game-instance",
+		Method = "POST",
+		Headers = { ["Content-Type"] = "application/json", ["User-Agent"] = "Roblox/WinInet" },
+		Body = HttpService:JSONEncode({
+			placeId = game.PlaceId,
+			isTeleport = false,
+			gameId = game.JobId,
+			gameJoinAttemptId = HttpService:GenerateGUID(false),
+		}),
+	})
+	if not okR or type(res) ~= "table" or type(res.Body) ~= "string" then
+		return nil
+	end
+	local okJ, data = pcall(HttpService.JSONDecode, HttpService, res.Body)
+	local js = okJ and type(data) == "table" and data.joinScript
+	if type(js) ~= "table" then
+		return nil
+	end
+	local ip = js.MachineAddress
+	if not ip and type(js.UdmuxEndpoints) == "table" and js.UdmuxEndpoints[1] then
+		ip = js.UdmuxEndpoints[1].Address
+	end
+	if type(ip) ~= "string" or ip == "" then
+		return nil
+	end
+	-- Free IP lookups often misplace Roblox's datacenter IPs, so ask three of them and trust the majority:
+	-- a name that at least two agree on is shown as is, a lone answer is shown with a "~" in front.
+	local function lookup(url, needField, needValue)
+		local okH, body = pcall(game.HttpGet, game, url)
+		if not okH then
+			return nil
+		end
+		local okD, geo = pcall(HttpService.JSONDecode, HttpService, body)
+		if not okD or type(geo) ~= "table" or (needField and geo[needField] ~= needValue) then
+			return nil
+		end
+		local name = (type(geo.city) == "string" and geo.city ~= "") and geo.city or geo.country
+		return (type(name) == "string" and name ~= "") and name or nil
+	end
+	local answers = {
+		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,city", "status", "success"),
+		lookup("https://get.geojs.io/v1/ip/geo/" .. ip .. ".json"),
+		lookup("https://ipinfo.io/" .. ip .. "/json"),
+	}
+	local tally, best = {}, nil
+	for i = 1, 3 do
+		local name = answers[i]
+		if name then
+			local key = name:lower()
+			tally[key] = tally[key] or { name = name, n = 0 }
+			tally[key].n += 1
+			if not best or tally[key].n > best.n then
+				best = tally[key]
+			end
+		end
+	end
+	if not best then
+		return nil
+	end
+	return best.n >= 2 and best.name or ("~" .. best.name)
+end
+
+local rejoining, hopping = false, false
+local function rejoinServer()
+	if rejoining then
+		return
+	end
+	rejoining = true
+	UI.CreateNoti({ Title = "Rejoin", Desc = "Rejoining the server...", ShowTime = 3 })
+	local ok = pcall(function()
+		if #Players:GetPlayers() <= 1 then
+			TeleportService:Teleport(game.PlaceId, LP) -- alone: the server closes, so this opens a fresh one
+		else
+			TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
+		end
+	end)
+	if not ok then
+		UI.CreateNoti({ Title = "Rejoin", Desc = "Teleport failed", ShowTime = 3 })
+	end
+	task.delay(10, function()
+		rejoining = false
+	end)
+end
+
+local function hopServer()
+	if hopping then
+		return
+	end
+	hopping = true
+	UI.CreateNoti({ Title = "Hop Server", Desc = "Looking for another server...", ShowTime = 3 })
+	task.spawn(function()
+		local target
+		local okH, body = pcall(game.HttpGet, game, ("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=true"):format(game.PlaceId))
+		if okH then
+			local okD, data = pcall(HttpService.JSONDecode, HttpService, body)
+			if okD and type(data) == "table" and type(data.data) == "table" then
+				local pool = {}
+				for _, sv in ipairs(data.data) do
+					if sv.id ~= game.JobId and (sv.playing or 0) < (sv.maxPlayers or 0) then
+						pool[#pool + 1] = sv.id
+					end
+				end
+				if #pool > 0 then
+					target = pool[math.random(1, #pool)]
+				end
+			end
+		end
+		local ok = pcall(function()
+			if target then
+				TeleportService:TeleportToPlaceInstance(game.PlaceId, target, LP)
+			else
+				TeleportService:Teleport(game.PlaceId, LP) -- no server list: let Roblox pick one
+			end
+		end)
+		if not ok then
+			UI.CreateNoti({ Title = "Hop Server", Desc = "Teleport failed", ShowTime = 3 })
+		end
+		task.delay(10, function()
+			hopping = false
+		end)
+	end)
+end
+
+local SS = About.CreateSection("Status Server")
+local lblRegion = SS.CreateLabel("Region: loading...")
+local lblTime = SS.CreateLabel("Time: " .. serverTime())
+SS.CreateButton("Rejoin", rejoinServer)
+SS.CreateButton("Hop Server", hopServer)
+
+-- Region on the left and Time on the right share one row, Rejoin and Hop Server share one row
+-- (the library stacks every element, so the second element of each pair is moved into the first one's row)
+local statusGui = findLevianGui()
+pcall(function()
+	if not statusGui then
+		return
+	end
+	local function find(class, text)
+		for _, d in ipairs(statusGui:GetDescendants()) do
+			if d:IsA(class) and d.Text == text then
+				return d
+			end
+		end
+	end
+	local r, t = find("TextLabel", "Region: loading..."), find("TextLabel", lblTime.GetText())
+	if r and t and r.Parent and t.Parent and r.Parent ~= t.Parent then
+		local spare = t.Parent
+		t.Parent = r.Parent
+		r.Position, r.Size, r.TextXAlignment = UDim2.new(0, 10, 0, 0), UDim2.new(0.5, -10, 1, 0), Enum.TextXAlignment.Left
+		t.Position, t.Size, t.TextXAlignment = UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, -10, 1, 0), Enum.TextXAlignment.Right
+		spare.Visible = false
+	end
+	local a, b = find("TextButton", "Rejoin"), find("TextButton", "Hop Server")
+	if a and b and a.Parent and b.Parent and a.Parent ~= b.Parent then
+		local spare = b.Parent
+		b.Parent = a.Parent
+		a.Position, a.Size = UDim2.new(0, 0, 0, 0), UDim2.new(0.5, 0, 1, 0)
+		b.Position, b.Size = UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, 0, 1, 0)
+		spare.Visible = false
+	end
+end)
+
+task.spawn(function()
+	while not statusGui or statusGui.Parent do
+		setLabel(lblTime, "Time: " .. serverTime())
+		task.wait(1)
+	end
+end)
+task.spawn(function()
+	setLabel(lblRegion, "Region: " .. (fetchRegion() or "Unknown"))
 end)
 
 -- every setting control: starts from the saved value and saves on change
