@@ -1941,12 +1941,15 @@ end)
 do
 	local UserInputService = game:GetService("UserInputService")
 	local AUTO_EXEC_CODE = getgenv and getgenv().LevianLoader or 'loadstring(readfile("minesweeper.lua"))()'
-	local THEME_LIST = { "Default", "Midnight Blue", "Violet" }
+	local THEME_LIST = { "Default", "Midnight Blue", "Violet", "Snowy", "Summer" }
 	local ACCENT = {
 		["Default"] = Color3.fromRGB(255, 204, 0),
 		["Midnight Blue"] = Color3.fromHSV(0.58, 0.7, 1),
 		["Violet"] = Color3.fromHSV(0.76, 0.7, 0.95),
+		["Snowy"] = Color3.fromHSV(0.55, 0.45, 0.95),
+		["Summer"] = Color3.fromHSV(0.07, 0.85, 1),
 	}
+	local DARK_BUTTON = { ["Default"] = true, ["Snowy"] = true }
 
 	local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	local queued = false
@@ -2008,6 +2011,36 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 		if theme == "Violet" then
 			if s > 0.25 then
 				return Color3.fromHSV(0.76, math.min(1, s * 0.9), v)
+			end
+			return color
+		end
+		if theme == "Snowy" then
+			if role == "text" then
+				if v > 0.7 and s <= 0.25 then
+					return Color3.fromRGB(35, 55, 85)
+				end
+				return color
+			end
+			if s > 0.25 then
+				if role == "surface" then
+					return Color3.fromHSV(0.56, 0.1, 0.97)
+				end
+				return Color3.fromHSV(0.55, 0.45, 0.92)
+			end
+			if role == "surface" and v < 0.45 then
+				return Color3.fromHSV(0.57, 0.15, 0.88)
+			end
+			return color
+		end
+		if theme == "Summer" then
+			if role == "text" then
+				return color
+			end
+			if s > 0.25 then
+				if role == "surface" then
+					return Color3.fromHSV(0.5, math.min(1, s * 0.9), v)
+				end
+				return Color3.fromHSV(0.07, 0.85, 1)
 			end
 			return color
 		end
@@ -2112,7 +2145,7 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 		end
 		if F.miniButton then
 			F.miniButton.BackgroundColor3 = ACCENT[currentTheme]
-			F.miniButton.TextColor3 = currentTheme == "Default" and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
+			F.miniButton.TextColor3 = DARK_BUTTON[currentTheme] and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
 		end
 	end
 
@@ -2198,13 +2231,13 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 			mini.Parent = LP:FindFirstChildOfClass("PlayerGui")
 		end
 		btn.BackgroundColor3 = ACCENT[currentTheme]
-		btn.TextColor3 = currentTheme == "Default" and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
+		btn.TextColor3 = DARK_BUTTON[currentTheme] and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
 	end
 
 	local SettingsPage = Main:CreatePage({ Page_Name = "Settings", Page_Title = "Settings" })
 
-	local AE = SettingsPage.CreateSection("Auto Execute")
-	AE.CreateToggle({ Title = "Auto execute", Desc = "Run the script again after changing server", Default = F.AutoExec }, function(v)
+	local ST = SettingsPage.CreateSection("Settings")
+	ST.CreateToggle({ Title = "Auto execute", Desc = "Run the script again after changing server", Default = F.AutoExec }, function(v)
 		F.AutoExec = v
 		saveSettings()
 		if v then
@@ -2213,9 +2246,7 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 			end
 		end
 	end)
-
-	local IF = SettingsPage.CreateSection("Interface")
-	IF.CreateToggle({ Title = "Auto minimize", Desc = "Hide the menu automatically. Tap the L button to open it again", Default = F.AutoMinimize }, function(v)
+	ST.CreateToggle({ Title = "Auto minimize", Desc = "Hide the menu automatically", Default = F.AutoMinimize }, function(v)
 		F.AutoMinimize = v
 		saveSettings()
 		if v then
@@ -2227,7 +2258,9 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 			end)
 		end
 	end)
-	IF.CreateDropdown({ Title = "Theme", List = THEME_LIST, Default = F.Theme }, function(v)
+
+	local TH = SettingsPage.CreateSection("Theme")
+	TH.CreateDropdown({ Title = "Theme", List = THEME_LIST, Default = F.Theme }, function(v)
 		F.Theme = v
 		saveSettings()
 		setTheme(v)
