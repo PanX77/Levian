@@ -43,6 +43,9 @@ local F = {
 	ManualAuto = false,
 	ManualRadius = 20,
 	ManualDelay = 100,
+	AutoExec = false,
+	AutoMinimize = false,
+	Theme = "Default",
 	settingsReady = false,
 }
 
@@ -50,6 +53,7 @@ local SETTINGS_KEYS = {
 	"Guess", "Human", "Flagging", "PassFlags", "FlagRange", "Delay",
 	"AutoEvent", "AutoSecret", "ScreenClick",
 	"ManualSafe", "ManualBomb", "ManualHalf", "ManualSuggest", "ManualRadius", "ManualDelay",
+	"AutoExec", "AutoMinimize", "Theme",
 }
 local SETTINGS_FILE = "Levian Hub/" .. LP.Name .. "-minesweeper.json"
 local saveGen = 0
@@ -1933,6 +1937,317 @@ MA.CreateButton("Refresh flag token", function()
 	resetManualToken()
 	UI.CreateNoti({ Title = "Manual", Desc = "The flag token will be read again", ShowTime = 2 })
 end)
+
+do
+	local UserInputService = game:GetService("UserInputService")
+	local AUTO_EXEC_CODE = getgenv and getgenv().LevianLoader or 'loadstring(readfile("minesweeper.lua"))()'
+	local THEME_LIST = { "Default", "Midnight Blue", "Violet" }
+	local ACCENT = {
+		["Default"] = Color3.fromRGB(255, 204, 0),
+		["Midnight Blue"] = Color3.fromHSV(0.58, 0.7, 1),
+		["Violet"] = Color3.fromHSV(0.76, 0.7, 0.95),
+	}
+
+	local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+	local queued = false
+
+	local function queuedCode()
+		return ([[
+if not game:IsLoaded() then game.Loaded:Wait() end
+if game.PlaceId == %d then
+	local ok, d = pcall(function() return game:GetService("HttpService"):JSONDecode(readfile(%q)) end)
+	if ok and type(d) == "table" and d.AutoExec then
+		task.wait(1)
+		%s
+	end
+end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
+	end
+
+	local function queueAutoExec()
+		if queued or not queueTeleport then
+			return queueTeleport ~= nil
+		end
+		queued = true
+		if clear_teleport_queue then
+			pcall(clear_teleport_queue)
+		end
+		pcall(queueTeleport, queuedCode())
+		return true
+	end
+
+	local PROPS = {
+		Frame = { "BackgroundColor3" },
+		ScrollingFrame = { "BackgroundColor3", "ScrollBarImageColor3" },
+		TextLabel = { "BackgroundColor3", "TextColor3" },
+		TextButton = { "BackgroundColor3", "TextColor3" },
+		TextBox = { "BackgroundColor3", "TextColor3" },
+		ImageLabel = { "BackgroundColor3", "ImageColor3" },
+		ImageButton = { "BackgroundColor3", "ImageColor3" },
+		UIStroke = { "Color" },
+		UIGradient = { "Color" },
+	}
+
+	local tracked = setmetatable({}, { __mode = "k" })
+	local currentTheme = "Default"
+
+	local function roleOf(inst, prop)
+		if prop == "TextColor3" then
+			return "text"
+		end
+		if prop == "BackgroundColor3" then
+			local sz = inst.AbsoluteSize
+			if sz.X >= 100 and sz.Y >= 28 then
+				return "surface"
+			end
+		end
+		return "accent"
+	end
+
+	local function themed(color, role, theme)
+		local _, s, v = color:ToHSV()
+		if theme == "Violet" then
+			if s > 0.25 then
+				return Color3.fromHSV(0.76, math.min(1, s * 0.9), v)
+			end
+			return color
+		end
+		if theme == "Midnight Blue" then
+			if role == "text" then
+				if s > 0.25 then
+					return Color3.fromHSV(0.58, 0.55, 1)
+				end
+				if v < 0.45 then
+					return Color3.fromRGB(235, 238, 250)
+				end
+				return color
+			end
+			if s > 0.25 then
+				if role == "surface" then
+					return Color3.fromHSV(0.62, 0.62, math.clamp(v * 0.28, 0.1, 0.3))
+				end
+				return Color3.fromHSV(0.58, 0.7, 1)
+			end
+			if role == "surface" and v > 0.6 then
+				return Color3.fromHSV(0.62, 0.5, 0.18)
+			end
+		end
+		return color
+	end
+
+	local function themedValue(inst, prop, orig)
+		if currentTheme == "Default" then
+			return orig
+		end
+		local role = roleOf(inst, prop)
+		if typeof(orig) == "ColorSequence" then
+			local pts = {}
+			for i, k in ipairs(orig.Keypoints) do
+				pts[i] = ColorSequenceKeypoint.new(k.Time, themed(k.Value, role, currentTheme))
+			end
+			return ColorSequence.new(pts)
+		end
+		return themed(orig, role, currentTheme)
+	end
+
+	local function write(inst, prop, rec)
+		local value = themedValue(inst, prop, rec.orig)
+		rec.set = value
+		pcall(function()
+			if typeof(value) == "ColorSequence" or inst[prop] ~= value then
+				inst[prop] = value
+			end
+		end)
+	end
+
+	local function track(inst)
+		local props = PROPS[inst.ClassName]
+		if not props or tracked[inst] then
+			return
+		end
+		local recs = {}
+		tracked[inst] = recs
+		for _, prop in ipairs(props) do
+			local ok, cur = pcall(function()
+				return inst[prop]
+			end)
+			if ok then
+				local rec = { orig = cur }
+				recs[prop] = rec
+				if typeof(cur) == "Color3" then
+					inst:GetPropertyChangedSignal(prop):Connect(function()
+						local now = inst[prop]
+						if now == rec.set then
+							return
+						end
+						rec.orig = now
+						write(inst, prop, rec)
+					end)
+				end
+				if currentTheme ~= "Default" then
+					write(inst, prop, rec)
+				end
+			end
+		end
+	end
+
+	local watching
+	local function setTheme(name)
+		currentTheme = ACCENT[name] and name or "Default"
+		local gui = findLevianGui()
+		if gui and watching ~= gui then
+			watching = gui
+			gui.DescendantAdded:Connect(function(d)
+				task.defer(track, d)
+			end)
+		end
+		if gui then
+			for _, d in ipairs(gui:GetDescendants()) do
+				track(d)
+			end
+		end
+		for inst, recs in pairs(tracked) do
+			for prop, rec in pairs(recs) do
+				write(inst, prop, rec)
+			end
+		end
+		if F.miniButton then
+			F.miniButton.BackgroundColor3 = ACCENT[currentTheme]
+			F.miniButton.TextColor3 = currentTheme == "Default" and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
+		end
+	end
+
+	local mini
+	local function mainFrame()
+		local gui = findLevianGui()
+		if not gui then
+			return nil
+		end
+		local best, area = nil, 0
+		for _, c in ipairs(gui:GetChildren()) do
+			if c:IsA("Frame") then
+				local a = c.AbsoluteSize.X * c.AbsoluteSize.Y
+				if a > area then
+					best, area = c, a
+				end
+			end
+		end
+		return best
+	end
+
+	local function setMinimized(state)
+		local frame = mainFrame()
+		if frame then
+			frame.Visible = not state
+		end
+		if mini then
+			mini.Enabled = state
+		end
+	end
+
+	local function buildMini()
+		local gui = findLevianGui()
+		if not gui or mini then
+			return
+		end
+		mini = Instance.new("ScreenGui")
+		mini.Name = "Levian Mini"
+		mini.ResetOnSpawn = false
+		mini.DisplayOrder = 999
+		mini.Enabled = false
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.fromOffset(46, 46)
+		btn.Position = UDim2.new(0, 12, 0.5, -23)
+		btn.Text = "L"
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 22
+		btn.AutoButtonColor = true
+		btn.BorderSizePixel = 0
+		btn.Parent = mini
+		Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+		F.miniButton = btn
+		local dragStart, startPos, moved
+		btn.InputBegan:Connect(function(i)
+			if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+				dragStart, startPos, moved = i.Position, btn.Position, false
+			end
+		end)
+		UserInputService.InputChanged:Connect(function(i)
+			if dragStart and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+				local d = i.Position - dragStart
+				if d.Magnitude > 6 then
+					moved = true
+				end
+				if moved then
+					btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+				end
+			end
+		end)
+		btn.InputEnded:Connect(function(i)
+			if dragStart and (i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch) then
+				local wasDrag = moved
+				dragStart = nil
+				if not wasDrag then
+					setMinimized(false)
+				end
+			end
+		end)
+		local ok = pcall(function()
+			mini.Parent = gui.Parent
+		end)
+		if not ok then
+			mini.Parent = LP:FindFirstChildOfClass("PlayerGui")
+		end
+		btn.BackgroundColor3 = ACCENT[currentTheme]
+		btn.TextColor3 = currentTheme == "Default" and Color3.fromRGB(30, 30, 30) or Color3.fromRGB(255, 255, 255)
+	end
+
+	local SettingsPage = Main:CreatePage({ Page_Name = "Settings", Page_Title = "Settings" })
+
+	local AE = SettingsPage.CreateSection("Auto Execute")
+	AE.CreateToggle({ Title = "Auto execute", Desc = "Run the script again after changing server", Default = F.AutoExec }, function(v)
+		F.AutoExec = v
+		saveSettings()
+		if v then
+			if not queueAutoExec() then
+				UI.CreateNoti({ Title = "Auto execute", Desc = "Executor has no queue_on_teleport", ShowTime = 4 })
+			end
+		end
+	end)
+
+	local IF = SettingsPage.CreateSection("Interface")
+	IF.CreateToggle({ Title = "Auto minimize", Desc = "Hide the menu automatically. Tap the L button to open it again", Default = F.AutoMinimize }, function(v)
+		F.AutoMinimize = v
+		saveSettings()
+		if v then
+			buildMini()
+			task.delay(1.5, function()
+				if F.AutoMinimize then
+					setMinimized(true)
+				end
+			end)
+		end
+	end)
+	IF.CreateDropdown({ Title = "Theme", List = THEME_LIST, Default = F.Theme }, function(v)
+		F.Theme = v
+		saveSettings()
+		setTheme(v)
+	end)
+
+	task.defer(function()
+		setTheme(F.Theme)
+		if F.AutoExec then
+			queueAutoExec()
+		end
+		if F.AutoMinimize then
+			buildMini()
+			task.delay(3, function()
+				if F.AutoMinimize then
+					setMinimized(true)
+				end
+			end)
+		end
+	end)
+end
 
 F.settingsReady = true
 saveSettings()
