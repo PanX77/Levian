@@ -46,12 +46,13 @@ local cfg = {
 	dodgeMode = "Tween",
 	dodgeSpeed = 60,
 	dodgeMargin = 6,
-	bossName = "Zombie King,Sand Worm", -- boss names, comma separated (Colosseum / Sand Worm raid)
+	bossName = "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm", -- boss names, comma separated (Colosseum boss model = ZombieRaidBoss)
 	dodgeRed = true, -- also dodge flat red parts (lines), not only parts with a matching name
 	raidSelect = "Colosseum",
 	raidDiscard = false, -- raid reward screen: true = Discard, false = the ticket (claim the reward)
 	raidWait = 20, -- seconds to wait at a corner zone / statue
-	raidZones = "Capture,Corner", -- 75%: corner zones (names, comma separated)
+	raidZones = "RaidCrystalShrine", -- 75%: corner zones (names, comma separated)
+	raidPhase = "Auto", -- Auto = from the boss health; Corners / Lava = force that phase
 	raidAutoZones = true, -- 75%: also find the 4 round transparent corner areas by their shape
 	raidRocks = "Rock,Stone,Platform", -- 25%: rocks above the lava
 }
@@ -68,8 +69,11 @@ end)
 if type(cfg.challenges) ~= "table" then
 	cfg.challenges = {}
 end
-if cfg.bossName == "Boss" then
-	cfg.bossName = "Zombie King,Sand Worm" -- old default
+if cfg.bossName == "Boss" or cfg.bossName == "Zombie King,Sand Worm" then
+	cfg.bossName = "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm" -- old defaults
+end
+if cfg.raidZones == "Capture,Corner" then
+	cfg.raidZones = "RaidCrystalShrine" -- old default
 end
 -- Auto Farm modes were renamed
 if cfg.flyMode == "Walking Circle" then
@@ -1620,6 +1624,38 @@ do
 		dodgeBusy = dodgeHit or v
 	end
 
+	-- boss health in percent: attributes / value objects on the boss model first (some bosses keep their real health
+	-- there and the Humanoid stays at 100/100), otherwise the Humanoid
+	local function bossPct(h)
+		local m, cur, max = h.Parent, nil, nil
+		local function consider(name, v)
+			local n = norm(name)
+			if n == "maxhealth" or n == "maxhp" then
+				max = v
+			elseif n == "health" or n == "hp" or n == "currenthealth" or n == "currenthp" then
+				cur = v
+			end
+		end
+		if m then
+			for k, v in pairs(m:GetAttributes()) do
+				if type(v) == "number" then
+					consider(k, v)
+				end
+			end
+			if not (cur and max) then
+				for _, c in ipairs(m:GetChildren()) do
+					if c:IsA("NumberValue") or c:IsA("IntValue") then
+						consider(c.Name, c.Value)
+					end
+				end
+			end
+		end
+		if cur and max and max > 0 then
+			return math.clamp(cur / max * 100, 0, 100)
+		end
+		return h.MaxHealth > 0 and h.Health / h.MaxHealth * 100 or 100
+	end
+
 	local function findBoss()
 		if bossH and bossH.Parent and bossH.Health > 0 and os.clock() - bossAt < 3 then
 			return bossH
@@ -1629,7 +1665,7 @@ do
 		for _, h in ipairs(workspace:GetDescendants()) do
 			if h:IsA("Humanoid") and h.Health > 0 and h.Parent and not Players:GetPlayerFromCharacter(h.Parent) then
 				local byName = #pats > 0 and (nameHit(h.Parent.Name, pats) or nameHit(h.DisplayName, pats))
-				local score = h.MaxHealth + (byName and 1e12 or 0)
+				local score = h.MaxHealth + (byName and 1e12 or 0) + (nameHit(h.Parent.Name, { "boss" }) and 1e11 or 0)
 				if score > best then
 					best, bossH = score, h
 				end
@@ -1885,7 +1921,12 @@ do
 				hold(false)
 				task.wait(0.6)
 			else
-				local pct = bh.MaxHealth > 0 and bh.Health / bh.MaxHealth * 100 or 100
+				local pct = bossPct(bh)
+				if cfg.raidPhase == "Corners" then
+					pct = 70
+				elseif cfg.raidPhase == "Lava" then
+					pct = 20
+				end
 				local zones = (pct > 51 and pct <= 76) and zoneList(bh) or nil
 				if pct <= 26 and #find(cfg.raidRocks) > 0 then
 					raidLava = true
@@ -1894,7 +1935,7 @@ do
 				elseif zones and #zones > 0 then
 					raidLava = false
 					hold(true)
-					visit(zones, hrp, hum, tok, 3)
+					visit(zones, hrp, hum, tok, 6)
 				else
 					raidLava = false
 					hold(false)
@@ -1931,7 +1972,7 @@ do
 		if not h then
 			return "Boss not found"
 		end
-		local pct = h.MaxHealth > 0 and math.floor(h.Health / h.MaxHealth * 100 + 0.5) or 0
+		local pct = math.floor(bossPct(h) + 0.5)
 		return ("%s %d%% | zones %d named + %d round | rocks %d"):format(
 			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), cfg.raidAutoZones and #discZones(h) or 0, #find(cfg.raidRocks)
 		)
@@ -2121,9 +2162,9 @@ local function clickScreen()
 	return true
 end
 
--- Raid reward screen: a button with the text "Discard" and a second button WITHOUT text (a ticket icon = claim).
+-- Raid reward screen fallback (other names): a button labelled "Discard" and a second button WITHOUT text (a ticket icon = claim).
 -- Both must be on screen together (a lone "Discard" elsewhere, e.g. an inventory, is never pressed).
-local function scanRaidChoice()
+local function scanRaidChoiceByLabel()
 	local pg = localPG()
 	if not pg then
 		return nil
@@ -2162,6 +2203,28 @@ local function scanRaidChoice()
 		end
 	end
 	return nil
+end
+
+-- found with the scanner: PlayerGui.Frames.RoundEnd.Buttons.Discard and .ClaimReward (both ImageButtons)
+local function scanRaidChoice()
+	local pg = localPG()
+	if not pg then
+		return nil
+	end
+	for _, gui in ipairs(pg:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled then
+			for _, d in ipairs(gui:GetDescendants()) do
+				if d:IsA("GuiButton") and d.Name:lower() == "discard" and d.Parent and isShown(d) then
+					for _, sib in ipairs(d.Parent:GetChildren()) do
+						if sib ~= d and sib:IsA("GuiButton") and sib.Name:lower():find("claim", 1, true) and isShown(sib) then
+							return d, sib
+						end
+					end
+				end
+			end
+		end
+	end
+	return scanRaidChoiceByLabel()
 end
 
 local raidChoiceAt = 0
@@ -2736,6 +2799,10 @@ do
 		cfg.raidSelect = v
 		save()
 	end)
+	reg.raidPhase = SRa.CreateDropdown({ Title = "Phase", List = { "Auto", "Corners", "Lava" }, Default = cfg.raidPhase }, function(v)
+		cfg.raidPhase = v
+		save()
+	end)
 	reg.raidDiscard = SRa.CreateToggle({ Title = "Discard", Desc = "On: choose Discard on the reward screen. Off: choose the ticket (claim)", Default = cfg.raidDiscard }, function(v)
 		cfg.raidDiscard = v and true or false
 		save()
@@ -2882,7 +2949,7 @@ if autoName ~= "" and store.configs[autoName] then
 	end)
 end
 
-UI.CreateNoti({ Title = "Final Swarm v30", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
+UI.CreateNoti({ Title = "Final Swarm v31", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
 
 -- Auto Minimize: hide the window like the "-" button does (the X logo stays and reopens it)
 if cfg.autoMinimize then
