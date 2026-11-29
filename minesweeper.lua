@@ -1941,15 +1941,18 @@ end)
 do
 	local UserInputService = game:GetService("UserInputService")
 	local AUTO_EXEC_CODE = getgenv and getgenv().LevianLoader or 'loadstring(readfile("minesweeper.lua"))()'
-	local THEME_LIST = { "Default", "Midnight Blue", "Violet", "Snowy", "Summer" }
+	local THEME_LIST = { "Default", "Midnight Blue", "Violet", "Snowy" }
 	local ACCENT = {
 		["Default"] = Color3.fromRGB(255, 204, 0),
 		["Midnight Blue"] = Color3.fromHSV(0.58, 0.7, 1),
 		["Violet"] = Color3.fromHSV(0.76, 0.7, 0.95),
 		["Snowy"] = Color3.fromHSV(0.55, 0.45, 0.95),
-		["Summer"] = Color3.fromHSV(0.07, 0.85, 1),
 	}
 	local DARK_BUTTON = { ["Default"] = true, ["Snowy"] = true }
+
+	if not ACCENT[F.Theme] then
+		F.Theme = "Default"
+	end
 
 	local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 	local queued = false
@@ -2016,31 +2019,25 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 		end
 		if theme == "Snowy" then
 			if role == "text" then
-				if v > 0.7 and s <= 0.25 then
+				if s > 0.25 then
+					return Color3.fromHSV(0.58, 0.8, 0.72)
+				end
+				if v > 0.7 then
 					return Color3.fromRGB(35, 55, 85)
 				end
 				return color
 			end
 			if s > 0.25 then
 				if role == "surface" then
-					return Color3.fromHSV(0.56, 0.1, 0.97)
+					return Color3.fromHSV(0.57, 0.06, 1)
 				end
 				return Color3.fromHSV(0.55, 0.45, 0.92)
 			end
-			if role == "surface" and v < 0.45 then
-				return Color3.fromHSV(0.57, 0.15, 0.88)
-			end
-			return color
-		end
-		if theme == "Summer" then
-			if role == "text" then
-				return color
-			end
-			if s > 0.25 then
+			if v < 0.3 then
 				if role == "surface" then
-					return Color3.fromHSV(0.5, math.min(1, s * 0.9), v)
+					return Color3.fromHSV(0.57, 0.15, 0.88)
 				end
-				return Color3.fromHSV(0.07, 0.85, 1)
+				return Color3.fromHSV(0.58, 0.4, 0.62)
 			end
 			return color
 		end
