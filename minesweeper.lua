@@ -1745,86 +1745,68 @@ end)
 ---------------------------------------------------------------- About Us: server status
 local TeleportService = game:GetService("TeleportService")
 
--- how long the server has been online, as H:MM:SS (hours are not capped, e.g. 121:20:43)
-local function serverTime()
-	local t = math.floor(workspace.DistributedGameTime)
-	return ("%d:%02d:%02d"):format(t // 3600, (t % 3600) // 60, t % 60)
+-- The game has its own "Server Info" board (Region / Age / Version ...). The client cannot get the real server
+-- region or uptime from any Roblox API (the join service answers 401), so read both from that board instead.
+local regionLabel, ageLabel
+local scanStart = os.clock()
+
+local function cleanText(t)
+	return (t:gsub("<[^>]+>", "")) -- strip rich-text tags if the board uses them
 end
 
--- Roblox gives a client no API for the server region, so: ask the join service for this server's IP, then
--- look that IP up. Depends on the executor's request function; returns nil when it cannot be found.
-local function fetchRegion()
-	local req = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
-	if not req or game.JobId == "" then
-		return nil
-	end
-	local okR, res = pcall(req, {
-		Url = "https://gamejoin.roblox.com/v1/join-game-instance",
-		Method = "POST",
-		Headers = { ["Content-Type"] = "application/json", ["User-Agent"] = "Roblox/WinInet" },
-		Body = HttpService:JSONEncode({
-			placeId = game.PlaceId,
-			isTeleport = false,
-			gameId = game.JobId,
-			gameJoinAttemptId = HttpService:GenerateGUID(false),
-		}),
-	})
-	if not okR or type(res) ~= "table" or type(res.Body) ~= "string" then
-		return nil
-	end
-	local okJ, data = pcall(HttpService.JSONDecode, HttpService, res.Body)
-	local js = okJ and type(data) == "table" and data.joinScript
-	if type(js) ~= "table" then
-		return nil
-	end
-	local ip = js.MachineAddress
-	if not ip and type(js.UdmuxEndpoints) == "table" and js.UdmuxEndpoints[1] then
-		ip = js.UdmuxEndpoints[1].Address
-	end
-	if type(ip) ~= "string" or ip == "" then
-		return nil
-	end
-	-- Region = the server's country (e.g. "Singapore", "United States"). Free IP lookups sometimes misplace
-	-- Roblox's datacenter IPs, so ask three of them and trust the majority (voting on the country code).
-	local function lookup(url, needField, needValue, codeKey, nameKey)
-		local okH, body = pcall(game.HttpGet, game, url)
-		if not okH then
-			return nil
+local function findBoardLabels()
+	local roots = { workspace, LP:FindFirstChildOfClass("PlayerGui") }
+	for _, root in ipairs(roots) do
+		pcall(function()
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("TextLabel") then
+					local t = cleanText(d.Text)
+					if not (regionLabel and regionLabel.Parent) and t:find("Region:", 1, true) then
+						regionLabel = d
+					end
+					if not (ageLabel and ageLabel.Parent) and t:find("Age:%s*%d") then
+						ageLabel = d
+					end
+					if regionLabel and ageLabel then
+						return
+					end
+				end
+			end
+		end)
+		if regionLabel and ageLabel then
+			return
 		end
-		local okD, geo = pcall(HttpService.JSONDecode, HttpService, body)
-		if not okD or type(geo) ~= "table" or (needField and geo[needField] ~= needValue) then
-			return nil
-		end
-		local code = geo[codeKey]
-		if type(code) ~= "string" or code == "" then
-			return nil
-		end
-		local name = nameKey and geo[nameKey]
-		return { code = code:upper(), name = (type(name) == "string" and name ~= "") and name or nil }
 	end
-	local answers = {
-		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,countryCode", "status", "success", "countryCode", "country"),
-		lookup("https://get.geojs.io/v1/ip/geo/" .. ip .. ".json", nil, nil, "country_code", "country"),
-		lookup("https://ipinfo.io/" .. ip .. "/json", nil, nil, "country", nil),
-	}
-	local tally, best = {}, nil
-	for i = 1, 3 do
-		local a = answers[i]
-		if a then
-			local t = tally[a.code] or { code = a.code, n = 0 }
-			tally[a.code] = t
-			t.n += 1
-			t.name = t.name or a.name
-			if not best or t.n > best.n then
-				best = t
+end
+
+-- "Singapore, North West" -> "Singapore"; "United States, California" -> "United States"
+local function serverRegion()
+	if regionLabel and regionLabel.Parent then
+		local r = cleanText(regionLabel.Text):match("Region:%s*([^\n\r]+)")
+		if r then
+			r = r:gsub("%s+$", "")
+			return r:match("^([^,]+)") or r
+		end
+	end
+	return (os.clock() - scanStart > 60) and "Unknown" or "loading..."
+end
+
+-- server age from the board (seconds) as H:MM:SS; the board value is kept ticking between its own updates
+local ageBase, ageClock
+local function serverTime()
+	if ageLabel and ageLabel.Parent then
+		local n = tonumber(cleanText(ageLabel.Text):match("Age:%s*(%d+)"))
+		if n then
+			if n ~= ageBase then
+				ageBase, ageClock = n, os.clock()
 			end
 		end
 	end
-	if not best then
-		return nil
+	if not ageBase then
+		return (os.clock() - scanStart > 60) and "Unknown" or "loading..."
 	end
-	local name = best.name or best.code
-	return best.n >= 2 and name or ("~" .. name)
+	local t = ageBase + math.floor(os.clock() - ageClock)
+	return ("%d:%02d:%02d"):format(t // 3600, (t % 3600) // 60, t % 60)
 end
 
 local rejoining, hopping = false, false
@@ -1919,13 +1901,18 @@ pcall(function()
 end)
 
 task.spawn(function()
+	local lastScan = -100
 	while not statusGui or statusGui.Parent do
+		local missing = not (regionLabel and regionLabel.Parent and ageLabel and ageLabel.Parent)
+		local interval = (os.clock() - scanStart < 60) and 3 or 15
+		if missing and os.clock() - lastScan >= interval then
+			lastScan = os.clock()
+			findBoardLabels()
+		end
+		setLabel(lblRegion, "Region: " .. serverRegion())
 		setLabel(lblTime, "Time: " .. serverTime())
 		task.wait(1)
 	end
-end)
-task.spawn(function()
-	setLabel(lblRegion, "Region: " .. (fetchRegion() or "Unknown"))
 end)
 
 -- every setting control: starts from the saved value and saves on change
