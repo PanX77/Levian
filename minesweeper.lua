@@ -2029,14 +2029,15 @@ end]]):format(game.PlaceId, SETTINGS_FILE, AUTO_EXEC_CODE)
 			end
 			if s > 0.25 then
 				if role == "surface" then
-					return Color3.fromHSV(0.57, 0.06, 1)
+					return Color3.fromHSV(0.58, 0.5, 0.92)
 				end
 				return Color3.fromHSV(0.55, 0.45, 0.92)
 			end
+			if role == "surface" and v < 0.4 then
+				local nv = math.clamp(1 - (v - 0.04) * 2.2, 0.62, 0.99)
+				return Color3.fromHSV(0.58, 0.05 + (1 - nv) * 0.4, nv)
+			end
 			if v < 0.3 then
-				if role == "surface" then
-					return Color3.fromHSV(0.57, 0.15, 0.88)
-				end
 				return Color3.fromHSV(0.58, 0.4, 0.62)
 			end
 			return color
