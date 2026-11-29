@@ -1745,33 +1745,10 @@ end)
 ---------------------------------------------------------------- About Us: server status
 local TeleportService = game:GetService("TeleportService")
 
--- Offset (seconds) of the server's local time from UTC. Filled in by fetchRegion() once the server location is known.
-local serverOffset
-
--- uptime of the server as H:MM:SS (used until the server's timezone is known)
-local function serverUptime()
+-- how long the server has been online, as H:MM:SS (hours are not capped, e.g. 121:20:43)
+local function serverTime()
 	local t = math.floor(workspace.DistributedGameTime)
 	return ("%d:%02d:%02d"):format(t // 3600, (t % 3600) // 60, t % 60)
-end
-
--- "UTC+8", "UTC-5", "UTC+5:30"
-local function utcLabel(off)
-	local sign = off < 0 and "-" or "+"
-	local a = math.abs(off)
-	local h, m = a // 3600, (a % 3600) // 60
-	if m > 0 then
-		return ("UTC%s%d:%02d"):format(sign, h, m)
-	end
-	return ("UTC%s%d"):format(sign, h)
-end
-
--- current time of the server the player joined (its own timezone); falls back to uptime if the timezone is unknown
-local function serverTime()
-	if serverOffset then
-		local t = math.floor(workspace:GetServerTimeNow()) + serverOffset -- unix time synced with the server
-		return os.date("!%H:%M:%S", t) .. " (" .. utcLabel(serverOffset) .. ")"
-	end
-	return serverUptime()
 end
 
 -- Roblox gives a client no API for the server region, so: ask the join service for this server's IP, then
@@ -1807,9 +1784,9 @@ local function fetchRegion()
 	if type(ip) ~= "string" or ip == "" then
 		return nil
 	end
-	-- Free IP lookups often misplace Roblox's datacenter IPs, so ask three of them and trust the majority:
-	-- a name that at least two agree on is shown as is, a lone answer is shown with a "~" in front.
-	local function lookup(url, needField, needValue)
+	-- Region = the server's country (e.g. "Singapore", "United States"). Free IP lookups sometimes misplace
+	-- Roblox's datacenter IPs, so ask three of them and trust the majority (voting on the country code).
+	local function lookup(url, needField, needValue, codeKey, nameKey)
 		local okH, body = pcall(game.HttpGet, game, url)
 		if not okH then
 			return nil
@@ -1818,44 +1795,36 @@ local function fetchRegion()
 		if not okD or type(geo) ~= "table" or (needField and geo[needField] ~= needValue) then
 			return nil
 		end
-		local name = (type(geo.city) == "string" and geo.city ~= "") and geo.city or geo.country
-		if type(name) ~= "string" or name == "" then
+		local code = geo[codeKey]
+		if type(code) ~= "string" or code == "" then
 			return nil
 		end
-		-- ip-api gives the current UTC offset in seconds (DST included)
-		local off = type(geo.offset) == "number" and geo.offset or nil
-		return { name = name, offset = off }
+		local name = nameKey and geo[nameKey]
+		return { code = code:upper(), name = (type(name) == "string" and name ~= "") and name or nil }
 	end
 	local answers = {
-		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,city,offset", "status", "success"),
-		lookup("https://get.geojs.io/v1/ip/geo/" .. ip .. ".json"),
-		lookup("https://ipinfo.io/" .. ip .. "/json"),
+		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,countryCode", "status", "success", "countryCode", "country"),
+		lookup("https://get.geojs.io/v1/ip/geo/" .. ip .. ".json", nil, nil, "country_code", "country"),
+		lookup("https://ipinfo.io/" .. ip .. "/json", nil, nil, "country", nil),
 	}
 	local tally, best = {}, nil
 	for i = 1, 3 do
 		local a = answers[i]
 		if a then
-			local key = a.name:lower()
-			tally[key] = tally[key] or { name = a.name, n = 0 }
-			tally[key].n += 1
-			if not best or tally[key].n > best.n then
-				best = tally[key]
+			local t = tally[a.code] or { code = a.code, n = 0 }
+			tally[a.code] = t
+			t.n += 1
+			t.name = t.name or a.name
+			if not best or t.n > best.n then
+				best = t
 			end
 		end
 	end
 	if not best then
 		return nil
 	end
-	-- only trust the timezone offset from an answer that agrees with the winning location
-	local offset
-	for i = 1, 3 do
-		local a = answers[i]
-		if a and a.offset and a.name:lower() == best.name:lower() then
-			offset = a.offset
-			break
-		end
-	end
-	return (best.n >= 2 and best.name or ("~" .. best.name)), offset
+	local name = best.name or best.code
+	return best.n >= 2 and name or ("~" .. name)
 end
 
 local rejoining, hopping = false, false
@@ -1925,8 +1894,8 @@ local lblTime = SS.CreateLabel("Time: " .. serverTime())
 SS.CreateButton("Rejoin", rejoinServer)
 SS.CreateButton("Hop Server", hopServer)
 
--- Region on the left and Time on the right share one row, Rejoin and Hop Server share one row
--- (the library stacks every element, so the second element of each pair is moved into the first one's row)
+-- Region on the left and Time on the right share one row; Rejoin and Hop Server stay as two separate bars
+-- (the library stacks every element, so Time is moved into Region's row)
 local statusGui = findLevianGui()
 pcall(function()
 	if not statusGui then
@@ -1947,14 +1916,6 @@ pcall(function()
 		t.Position, t.Size, t.TextXAlignment = UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, -10, 1, 0), Enum.TextXAlignment.Right
 		spare.Visible = false
 	end
-	local a, b = find("TextButton", "Rejoin"), find("TextButton", "Hop Server")
-	if a and b and a.Parent and b.Parent and a.Parent ~= b.Parent then
-		local spare = b.Parent
-		b.Parent = a.Parent
-		a.Position, a.Size = UDim2.new(0, 0, 0, 0), UDim2.new(0.5, 0, 1, 0)
-		b.Position, b.Size = UDim2.new(0.5, 0, 0, 0), UDim2.new(0.5, 0, 1, 0)
-		spare.Visible = false
-	end
 end)
 
 task.spawn(function()
@@ -1964,10 +1925,7 @@ task.spawn(function()
 	end
 end)
 task.spawn(function()
-	local region, offset = fetchRegion()
-	serverOffset = offset -- the time label switches to the server's local time on its next tick
-	setLabel(lblRegion, "Region: " .. (region or "Unknown"))
-	setLabel(lblTime, "Time: " .. serverTime())
+	setLabel(lblRegion, "Region: " .. (fetchRegion() or "Unknown"))
 end)
 
 -- every setting control: starts from the saved value and saves on change
