@@ -42,7 +42,7 @@ local cfg = {
 	flyDistance = 30,
 	flyHeight = 25,
 	flySpeed = 30,
-	dodgePatterns = "HitCircle,Telegraph,Indicator,AOE,DangerZone", -- part names that count as a hit circle (guess, edit in the menu)
+	dodgePatterns = "DangerArea,Telegraph,Indicator,HitCircle,AOE", -- part names that count as a hit zone (boss telegraphs: DangerAreaFloor / FillTelegraph)
 	dodgeMode = "Tween",
 	dodgeSpeed = 60,
 	dodgeMargin = 6,
@@ -51,10 +51,10 @@ local cfg = {
 	raidSelect = "Colosseum",
 	raidDiscard = false, -- raid reward screen: true = Discard, false = the ticket (claim the reward)
 	raidWait = 20, -- seconds to wait at a corner zone / statue
-	raidZones = "RaidCrystalShrine", -- 75%: corner zones (names, comma separated)
+	raidZones = "ShrinePoint", -- 75%: the 4 corner markers (names, comma separated)
 	raidPhase = "Auto", -- Auto = from the boss health; Corners / Lava = force that phase
 	raidAutoZones = true, -- 75%: also find the 4 round transparent corner areas by their shape
-	raidRocks = "Rock,Stone,Platform", -- 25%: rocks above the lava
+	raidRocks = "Rock", -- 25%: rocks above the lava (only parts at least 12 studs wide count: Rock / BossRock, not the small Rock1 / Rock2)
 }
 pcall(function()
 	if isfile then
@@ -72,8 +72,14 @@ end
 if cfg.bossName == "Boss" or cfg.bossName == "Zombie King,Sand Worm" then
 	cfg.bossName = "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm" -- old defaults
 end
-if cfg.raidZones == "Capture,Corner" then
-	cfg.raidZones = "RaidCrystalShrine" -- old default
+if cfg.raidZones == "Capture,Corner" or cfg.raidZones == "RaidCrystalShrine" then
+	cfg.raidZones = "ShrinePoint" -- old defaults (the 4 corner markers)
+end
+if cfg.raidRocks == "Rock,Stone,Platform" then
+	cfg.raidRocks = "Rock" -- old default (matched the tall Stone attack pillars)
+end
+if cfg.dodgePatterns == "HitCircle,Telegraph,Indicator,AOE,DangerZone" then
+	cfg.dodgePatterns = "DangerArea,Telegraph,Indicator,HitCircle,AOE" -- old default
 end
 -- Auto Farm modes were renamed
 if cfg.flyMode == "Walking Circle" then
@@ -1653,6 +1659,26 @@ do
 		if cur and max and max > 0 then
 			return math.clamp(cur / max * 100, 0, 100)
 		end
+		-- the boss bar on the HUD (HUD.Top.RaidBoss / BossHealthBarHolder), only if it shows a "75%" or "750/1000" text
+		local pg = localPG()
+		local top = pg and pg:FindFirstChild("HUD") and pg.HUD:FindFirstChild("Top")
+		for _, holderName in ipairs({ "RaidBoss", "BossHealthBarHolder" }) do
+			local holder = top and top:FindFirstChild(holderName)
+			if holder and isShown(holder) then
+				for _, d in ipairs(holder:GetDescendants()) do
+					if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
+						local p = d.Text:match("(%d+%.?%d*)%s*%%")
+						if p and tonumber(p) <= 100 then
+							return tonumber(p)
+						end
+						local a, b = d.Text:gsub(",", ""):match("(%d+)%s*/%s*(%d+)")
+						if a and tonumber(b) > 0 then
+							return math.clamp(tonumber(a) / tonumber(b) * 100, 0, 100)
+						end
+					end
+				end
+			end
+		end
 		return h.MaxHealth > 0 and h.Health / h.MaxHealth * 100 or 100
 	end
 
@@ -1782,6 +1808,24 @@ do
 		end
 	end
 
+	-- lava rocks: only parts at least 12 studs wide (the scan shows small decoration rocks with the same name start)
+	local function rockList()
+		local out = {}
+		for _, r in ipairs(find(cfg.raidRocks)) do
+			local size
+			if r:IsA("Model") then
+				local _, sz = r:GetBoundingBox()
+				size = sz
+			else
+				size = r.Size
+			end
+			if math.max(size.X, size.Z) >= 12 then
+				out[#out + 1] = r
+			end
+		end
+		return out
+	end
+
 	local function isRock(inst, rocks)
 		for _, r in ipairs(rocks) do
 			if inst == r or inst:IsDescendantOf(r) then
@@ -1800,7 +1844,7 @@ do
 
 	-- one lava step; false = no rocks (the lava phase is over / not started)
 	local function lavaStep(hrp, hum, char)
-		local rocks = find(cfg.raidRocks)
+		local rocks = rockList()
 		if #rocks == 0 then
 			return false
 		end
@@ -1818,7 +1862,7 @@ do
 		for _, r in ipairs(rocks) do
 			local p = rockPoint(r)
 			local dist = (p - here).Magnitude
-			if dist > 4 and dist < 150 then
+			if dist > 4 and dist < 250 then
 				local pen = hazardPen(p, 5)
 				local score = (pen > 0 and 1000 + pen or 0) + dist
 				if not bs or score < bs then
@@ -1928,14 +1972,14 @@ do
 					pct = 20
 				end
 				local zones = (pct > 51 and pct <= 76) and zoneList(bh) or nil
-				if pct <= 26 and #find(cfg.raidRocks) > 0 then
+				if pct <= 26 and #rockList() > 0 then
 					raidLava = true
 					hold(true)
 					lavaStep(hrp, hum, char)
 				elseif zones and #zones > 0 then
 					raidLava = false
 					hold(true)
-					visit(zones, hrp, hum, tok, 6)
+					visit(zones, hrp, hum, tok, 4)
 				else
 					raidLava = false
 					hold(false)
@@ -1974,7 +2018,7 @@ do
 		end
 		local pct = math.floor(bossPct(h) + 0.5)
 		return ("%s %d%% | zones %d named + %d round | rocks %d"):format(
-			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), cfg.raidAutoZones and #discZones(h) or 0, #find(cfg.raidRocks)
+			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), cfg.raidAutoZones and #discZones(h) or 0, #rockList()
 		)
 	end
 
@@ -2227,8 +2271,51 @@ local function scanRaidChoice()
 	return scanRaidChoiceByLabel()
 end
 
-local raidChoiceAt = 0
+local raidChoiceAt, raidYesAt = 0, 0
+
+-- the confirm popup after Discard ("Are you sure you want to discard?", PlayerGui.Frames.Pop-UpFrame.Pop-Up.Buttons.Yes / No)
+local function discardPopupYes()
+	local pg = localPG()
+	if not pg then
+		return nil
+	end
+	for _, gui in ipairs(pg:GetChildren()) do
+		if gui:IsA("ScreenGui") and gui.Enabled then
+			for _, d in ipairs(gui:GetDescendants()) do
+				if d:IsA("GuiButton") and d.Name:lower() == "yes" and isShown(d) then
+					local p = d.Parent
+					while p and p ~= pg do
+						if p.Name:lower():find("pop", 1, true) then
+							for _, t in ipairs(p:GetDescendants()) do
+								if t:IsA("TextLabel") and t.Text:lower():find("discard", 1, true) then
+									return d
+								end
+							end
+							break
+						end
+						p = p.Parent
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
 local function raidChoiceStep() -- true = the reward screen is up (nothing else is done this round)
+	if cfg.raidDiscard then
+		local yes = discardPopupYes()
+		if yes then
+			if os.clock() - raidYesAt > 1.5 then
+				raidYesAt = os.clock()
+				pressElement(yes, function()
+					return not yes.Parent or not isShown(yes)
+				end)
+				noti("Raid reward", "Discard confirmed", 3)
+			end
+			return true
+		end
+	end
 	local discardEl, ticketEl = scanRaidChoice()
 	if not discardEl then
 		return false
@@ -2949,7 +3036,7 @@ if autoName ~= "" and store.configs[autoName] then
 	end)
 end
 
-UI.CreateNoti({ Title = "Final Swarm v31", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
+UI.CreateNoti({ Title = "Final Swarm v32", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
 
 -- Auto Minimize: hide the window like the "-" button does (the X logo stays and reopens it)
 if cfg.autoMinimize then
