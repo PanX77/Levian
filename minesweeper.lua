@@ -1745,10 +1745,33 @@ end)
 ---------------------------------------------------------------- About Us: server status
 local TeleportService = game:GetService("TeleportService")
 
--- server uptime as H:MM:SS (hours are not capped, e.g. 121:20:43)
-local function serverTime()
+-- Offset (seconds) of the server's local time from UTC. Filled in by fetchRegion() once the server location is known.
+local serverOffset
+
+-- uptime of the server as H:MM:SS (used until the server's timezone is known)
+local function serverUptime()
 	local t = math.floor(workspace.DistributedGameTime)
 	return ("%d:%02d:%02d"):format(t // 3600, (t % 3600) // 60, t % 60)
+end
+
+-- "UTC+8", "UTC-5", "UTC+5:30"
+local function utcLabel(off)
+	local sign = off < 0 and "-" or "+"
+	local a = math.abs(off)
+	local h, m = a // 3600, (a % 3600) // 60
+	if m > 0 then
+		return ("UTC%s%d:%02d"):format(sign, h, m)
+	end
+	return ("UTC%s%d"):format(sign, h)
+end
+
+-- current time of the server the player joined (its own timezone); falls back to uptime if the timezone is unknown
+local function serverTime()
+	if serverOffset then
+		local t = math.floor(workspace:GetServerTimeNow()) + serverOffset -- unix time synced with the server
+		return os.date("!%H:%M:%S", t) .. " (" .. utcLabel(serverOffset) .. ")"
+	end
+	return serverUptime()
 end
 
 -- Roblox gives a client no API for the server region, so: ask the join service for this server's IP, then
@@ -1796,19 +1819,24 @@ local function fetchRegion()
 			return nil
 		end
 		local name = (type(geo.city) == "string" and geo.city ~= "") and geo.city or geo.country
-		return (type(name) == "string" and name ~= "") and name or nil
+		if type(name) ~= "string" or name == "" then
+			return nil
+		end
+		-- ip-api gives the current UTC offset in seconds (DST included)
+		local off = type(geo.offset) == "number" and geo.offset or nil
+		return { name = name, offset = off }
 	end
 	local answers = {
-		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,city", "status", "success"),
+		lookup("http://ip-api.com/json/" .. ip .. "?fields=status,country,city,offset", "status", "success"),
 		lookup("https://get.geojs.io/v1/ip/geo/" .. ip .. ".json"),
 		lookup("https://ipinfo.io/" .. ip .. "/json"),
 	}
 	local tally, best = {}, nil
 	for i = 1, 3 do
-		local name = answers[i]
-		if name then
-			local key = name:lower()
-			tally[key] = tally[key] or { name = name, n = 0 }
+		local a = answers[i]
+		if a then
+			local key = a.name:lower()
+			tally[key] = tally[key] or { name = a.name, n = 0 }
 			tally[key].n += 1
 			if not best or tally[key].n > best.n then
 				best = tally[key]
@@ -1818,7 +1846,16 @@ local function fetchRegion()
 	if not best then
 		return nil
 	end
-	return best.n >= 2 and best.name or ("~" .. best.name)
+	-- only trust the timezone offset from an answer that agrees with the winning location
+	local offset
+	for i = 1, 3 do
+		local a = answers[i]
+		if a and a.offset and a.name:lower() == best.name:lower() then
+			offset = a.offset
+			break
+		end
+	end
+	return (best.n >= 2 and best.name or ("~" .. best.name)), offset
 end
 
 local rejoining, hopping = false, false
@@ -1927,7 +1964,10 @@ task.spawn(function()
 	end
 end)
 task.spawn(function()
-	setLabel(lblRegion, "Region: " .. (fetchRegion() or "Unknown"))
+	local region, offset = fetchRegion()
+	serverOffset = offset -- the time label switches to the server's local time on its next tick
+	setLabel(lblRegion, "Region: " .. (region or "Unknown"))
+	setLabel(lblTime, "Time: " .. serverTime())
 end)
 
 -- every setting control: starts from the saved value and saves on change
