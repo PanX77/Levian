@@ -53,7 +53,6 @@ local cfg = {
 	raidWait = 20, -- seconds to wait at a corner zone / statue
 	raidZones = "ShrinePoint", -- 75%: the 4 corner markers (names, comma separated)
 	raidPhase = "Auto", -- Auto = from the boss health; Corners / Lava = force that phase
-	raidAutoZones = true, -- 75%: also find the 4 round transparent corner areas by their shape
 	raidRocks = "Rock", -- 25%: rocks above the lava (only parts at least 12 studs wide count: Rock / BossRock, not the small Rock1 / Rock2)
 }
 pcall(function()
@@ -1612,8 +1611,8 @@ end
 ---------------------------------------------------------------- auto raid (Colosseum)
 -- Plays the boss phases by the boss health (the boss = the non-player Humanoid matching "Boss names",
 -- otherwise the one with the most max health):
---   75%  corner zones : visit each zone and stay until it is full (gone) or "Max wait" ran out, like Auto Rift.
---                       Zones = parts with the given names + (optional) the 4 round transparent areas found by shape
+--   75%  corner zones : active while the shrines exist (no boss health needed). Visits the ShrinePoint markers that still
+--                       have a shrine next to them, stays until that shrine is gone ("Max wait" is the limit), then the next.
 --   50%  statues      : nothing - the player does NOT go near the statues (the weapons destroy them)
 --   25%  lava         : stand on the rocks; when a hit zone covers your rock (or you are off the rocks) hop to the
 --                       nearest rock that is not covered. Auto Dodge's pushing is paused during this phase.
@@ -1762,11 +1761,11 @@ do
 		end
 	end
 
-	-- go to the nearest zone/statue that was not visited lately and stay there
-	local function visit(list, hrp, hum, tok, stayDist)
+	-- go to the nearest zone that is still active (active(d) = false once it is done) and stay until it is done
+	local function visit(list, hrp, hum, tok, stayDist, active)
 		local best, bd
 		for _, d in ipairs(list) do
-			if not visited[d] or os.clock() - visited[d] > 30 then
+			if (not active or active(d)) and (not visited[d] or os.clock() - visited[d] > 30) then
 				local dist = (objPos(d) - hrp.Position).Magnitude
 				if not bd or dist < bd then
 					best, bd = d, dist
@@ -1774,13 +1773,16 @@ do
 			end
 		end
 		if not best then
-			visited = {} -- all done: start over while they still exist
+			visited = {} -- nothing left (or all done): start over
 			task.wait(0.3)
 			return
 		end
 		local t0, arrivedAt = os.clock(), nil
 		local maxWait = tonumber(cfg.raidWait) or 20
 		while running and token == tok and best.Parent and hrp.Parent and hum.Health > 0 do
+			if active and not active(best) then
+				break -- this corner is finished: go to the next one right away
+			end
 			if dodgeHit then
 				task.wait(0.1)
 				t0 = t0 + 0.1
@@ -1794,7 +1796,7 @@ do
 					if os.clock() - arrivedAt > maxWait then
 						break
 					end
-					task.wait(0.2) -- stay: the bar fills / the statue gets hit
+					task.wait(0.15) -- stay until the bar is full
 				else
 					if os.clock() - t0 > 25 then
 						break
@@ -1803,8 +1805,8 @@ do
 				end
 			end
 		end
-		if not dodgeHit then
-			visited[best] = os.clock()
+		if not dodgeHit and not (active and not active(best)) then
+			visited[best] = os.clock() -- timed out: try the others first
 		end
 	end
 
@@ -1883,75 +1885,28 @@ do
 		return true
 	end
 
-	-- the 4 corner areas: flat, round, semi-transparent parts of the same size (not red = not a hit zone).
-	-- Among the size groups with 4 or more members the one centred nearest to the boss wins.
-	local discCache = { at = 0, list = {} }
-	local function discZones(bh)
-		if os.clock() - discCache.at < 1 then
-			return discCache.list
-		end
-		discCache = { at = os.clock(), list = {} }
-		local broot = bh and bh.Parent and (bh.Parent:FindFirstChild("HumanoidRootPart") or bh.Parent:FindFirstChildWhichIsA("BasePart"))
-		if not broot then
-			return discCache.list
-		end
-		local groups = {}
-		for _, d in ipairs(workspace:GetDescendants()) do
-			if d:IsA("BasePart") and not d:IsA("Terrain") and d.Transparency >= 0.05 and not dodgeSet[d] and not isRedFlat(d) then
-				local sz = d.Size
-				local dims = { sz.X, sz.Y, sz.Z }
-				table.sort(dims)
-				if dims[1] <= 4 and dims[2] >= 6 and dims[3] <= 120 and dims[3] / dims[2] < 1.15 then
-					local m = d:FindFirstAncestorOfClass("Model")
-					if not (m and Players:GetPlayerFromCharacter(m)) then
-						local key = math.floor(dims[3] / 2 + 0.5)
-						groups[key] = groups[key] or {}
-						table.insert(groups[key], d)
-					end
-				end
-			end
-		end
-		local bestG, bestScore
-		for _, g in pairs(groups) do
-			if #g >= 4 then
-				local cx, cz = 0, 0
-				for _, d in ipairs(g) do
-					cx += d.Position.X
-					cz += d.Position.Z
-				end
-				local c = Vector3.new(cx / #g, broot.Position.Y, cz / #g)
-				local score = (#g - 4) * 1000 + (c - broot.Position).Magnitude
-				if not bestScore or score < bestScore then
-					bestG, bestScore = g, score
-				end
-			end
-		end
-		if bestG then
-			table.sort(bestG, function(a, b)
-				return (Vector3.new(a.Position.X, broot.Position.Y, a.Position.Z) - broot.Position).Magnitude
-					> (Vector3.new(b.Position.X, broot.Position.Y, b.Position.Z) - broot.Position).Magnitude
-			end)
-			for i = 1, math.min(4, #bestG) do
-				discCache.list[i] = bestG[i]
-			end
-		end
-		return discCache.list
-	end
-
-	-- zones by name + zones found by shape (no duplicates)
-	local function zoneList(bh)
-		local out, set = {}, {}
-		for _, d in ipairs(find(cfg.raidZones)) do
-			out[#out + 1], set[d] = d, true
-		end
-		if cfg.raidAutoZones then
-			for _, d in ipairs(discZones(bh)) do
-				if d.Parent and not set[d] then
-					out[#out + 1] = d
-				end
+	-- The shrines (RaidCrystalShrine / Shrine models) exist only while the corner mechanic runs; the ShrinePoint
+	-- markers (the 4 corners) are always there. A corner is finished when its shrine is gone.
+	local function shrines()
+		local out = {}
+		for _, m in ipairs(find("Shrine")) do
+			if not norm(m.Name):find("point", 1, true) then
+				out[#out + 1] = m
 			end
 		end
 		return out
+	end
+	local function shrineNear(pos)
+		for _, m in ipairs(shrines()) do
+			if (objPos(m) - pos).Magnitude < 16 then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function zoneList()
+		return find(cfg.raidZones)
 	end
 
 	local function loop(tok)
@@ -1971,7 +1926,9 @@ do
 				elseif cfg.raidPhase == "Lava" then
 					pct = 20
 				end
-				local zones = (pct > 51 and pct <= 76) and zoneList(bh) or nil
+				local shrineOn = #shrines() > 0
+				local zonesOn = cfg.raidPhase == "Corners" or (cfg.raidPhase == "Auto" and shrineOn and pct > 26)
+				local zones = zonesOn and zoneList() or nil
 				if pct <= 26 and #rockList() > 0 then
 					raidLava = true
 					hold(true)
@@ -1979,7 +1936,9 @@ do
 				elseif zones and #zones > 0 then
 					raidLava = false
 					hold(true)
-					visit(zones, hrp, hum, tok, 4)
+					visit(zones, hrp, hum, tok, 4, shrineOn and function(d)
+						return shrineNear(objPos(d))
+					end or nil)
 				else
 					raidLava = false
 					hold(false)
@@ -2017,8 +1976,8 @@ do
 			return "Boss not found"
 		end
 		local pct = math.floor(bossPct(h) + 0.5)
-		return ("%s %d%% | zones %d named + %d round | rocks %d"):format(
-			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), cfg.raidAutoZones and #discZones(h) or 0, #rockList()
+		return ("%s %d%% | corner markers %d | shrines %d | rocks %d"):format(
+			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), #shrines(), #rockList()
 		)
 	end
 
@@ -2322,11 +2281,33 @@ local function raidChoiceStep() -- true = the reward screen is up (nothing else 
 	end
 	if os.clock() - raidChoiceAt > 3 then
 		raidChoiceAt = os.clock()
-		local el = cfg.raidDiscard and discardEl or ticketEl
-		local ok = pressElement(el, function()
-			return not el.Parent or not isShown(el)
-		end)
-		noti("Raid reward", (cfg.raidDiscard and "Discard" or "Ticket (claim)") .. (ok and "" or " - could not press"), 3)
+		if cfg.raidDiscard then
+			pressElement(discardEl, function()
+				return not discardEl.Parent or not isShown(discardEl) or discardPopupYes() ~= nil
+			end)
+			local yes
+			for _ = 1, 25 do
+				yes = discardPopupYes()
+				if yes then
+					break
+				end
+				task.wait(0.1)
+			end
+			if yes then
+				raidYesAt = os.clock()
+				pressElement(yes, function()
+					return not yes.Parent or not isShown(yes)
+				end)
+				noti("Raid reward", "Discard confirmed", 3)
+			else
+				noti("Raid reward", "Discard pressed - confirm popup not found", 3)
+			end
+		else
+			local ok = pressElement(ticketEl, function()
+				return not ticketEl.Parent or not isShown(ticketEl)
+			end)
+			noti("Raid reward", "Ticket (claim)" .. (ok and "" or " - could not press"), 3)
+		end
 	end
 	return true
 end
@@ -2898,11 +2879,7 @@ do
 		cfg.raidWait = v
 		save()
 	end)
-	reg.raidAutoZones = SRa.CreateToggle({ Title = "Detect round corner zones", Desc = "Finds the 4 round transparent corner areas by their shape", Default = cfg.raidAutoZones }, function(v)
-		cfg.raidAutoZones = v and true or false
-		save()
-	end)
-	reg.raidZones = SRa.CreateBox({ Title = "75% corner zone names (extra)", Default = cfg.raidZones }, function(v)
+	reg.raidZones = SRa.CreateBox({ Title = "75% corner marker names", Default = cfg.raidZones }, function(v)
 		cfg.raidZones = tostring(v or "")
 		save()
 	end)
@@ -3036,7 +3013,7 @@ if autoName ~= "" and store.configs[autoName] then
 	end)
 end
 
-UI.CreateNoti({ Title = "Final Swarm v32", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
+UI.CreateNoti({ Title = "Final Swarm v33", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
 
 -- Auto Minimize: hide the window like the "-" button does (the X logo stays and reopens it)
 if cfg.autoMinimize then
