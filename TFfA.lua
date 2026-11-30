@@ -11,7 +11,9 @@ local function alive() return env.TFfA_Run == RUN end
 
 local Remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
 local flags = { throw = false, food = false, bar = false, pet = false }
-local accuracy, throwDelay, meterTime = 1, 5, 1.5
+local accuracy, throwDelay, meterTime = 1, 10, 1.5
+local calibrate, bestAcc, bestTime, testTime = true, 0, 1.5, 0.8
+local busy = false -- supaya lempar dan beli food tidak teleport bersamaan
 local MAX_FOOD = 38 -- jumlah food di shop
 
 ---------------------------------------------------------------- log
@@ -54,28 +56,174 @@ local function show(v)
 	return "{" .. table.concat(t, ", ") .. "}"
 end
 
--- urutan sama seperti hasil rekaman
-local function doThrow()
-	local ok, a, b = call("Throw_Start")
-	log("[Throw_Start]", ok, show(a), show(b))
-	if not ok or a == false then return end
-	call("Throw_MeterStarted")
-	task.wait(meterTime)
-	local ok2, c, d = call("Throw_Resolve", accuracy)
-	log("[Throw_Resolve]", ok2, show(c), show(d))
-	task.wait(1)
-	call("Throw_Revealed")
+---------------------------------------------------------------- karakter
+local LP = game:GetService("Players").LocalPlayer
+
+local function parts()
+	local char = LP.Character
+	if not char then return end
+	return char:FindFirstChild("HumanoidRootPart"), char:FindFirstChildOfClass("Humanoid")
 end
 
--- server menolak sendiri kalau uang kurang / belum punya
-local function buyFood()
+local function snapshot()
+	local root, hum = parts()
+	if not root or not hum then return end
+	return { cf = root.CFrame, speed = hum.WalkSpeed, power = hum.JumpPower, height = hum.JumpHeight }
+end
+
+local normal = snapshot() -- kondisi saat script dijalankan (jangan sedang melempar)
+
+local function restore(snap)
+	local root, hum = parts()
+	if not root or not hum then return end
+	local base = normal or snap
+	root.Anchored = false
+	hum.PlatformStand = false
+	if base then
+		hum.WalkSpeed, hum.JumpPower, hum.JumpHeight = base.speed, base.power, base.height
+	end
+	if snap then root.CFrame = snap.cf end
+	local cam = workspace.CurrentCamera
+	cam.CameraType = Enum.CameraType.Custom
+	cam.CameraSubject = hum
+	pcall(function()
+		require(LP.PlayerScripts.PlayerModule):GetControls():Enable()
+	end)
+end
+
+---------------------------------------------------------------- lempar
+local function throwOnce()
+	local ok, start = call("Throw_Start")
+	if not ok or type(start) ~= "table" or not start.Ok then
+		log("[Throw_Start gagal]", show(start))
+		task.wait(3)
+		return
+	end
+	local used = calibrate and testTime or meterTime
+	call("Throw_MeterStarted")
+	task.wait(used)
+	local _, res = call("Throw_Resolve", accuracy)
+	if type(res) ~= "table" or not res.Ok then
+		log("[Throw_Resolve gagal]", show(res))
+		return
+	end
+	local acc = tonumber(res.Accuracy) or 0
+	log(string.format("[lempar] tunggu=%.2f akurasi=%.3f bonus=+%.1f %s", used, acc, tonumber(res.Bonus) or 0, tostring(res.DisplayName)))
+	task.wait((tonumber(res.FlightTime) or 2) + 1.5)
+	call("Throw_Revealed")
+
+	if calibrate then
+		if acc > bestAcc then bestAcc, bestTime = acc, used end
+		testTime += 0.1
+		if bestAcc >= 0.98 or testTime > 3 then
+			calibrate, meterTime = false, bestTime
+			noti("Kalibrasi selesai", string.format("tunggu %.2f dtk, akurasi %.2f", bestTime, bestAcc))
+		end
+	end
+end
+
+local function doThrow()
+	if busy then return end
+	busy = true
+	local before = snapshot()
+	local ok, err = pcall(throwOnce)
+	task.wait(0.5)
+	restore(before)
+	busy = false
+	if not ok then log("[error lempar]", err) end
+end
+
+---------------------------------------------------------------- beli food
+-- harga per nomor food (id 2-7 dari panduan), tier di atasnya belum diketahui
+local PRICE = { [2] = 30, [3] = 150, [4] = 4000, [5] = 20000, [6] = 200000, [7] = 1000000 }
+local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12 }
+local TWEEN_SPEED = 40 -- stud per detik
+local instantTP = true
+local owned, lastTry = nil, 0
+
+local function getMoney()
+	local ls = LP:FindFirstChild("leaderstats")
+	if not ls then return end
+	for _, name in ipairs({ "Cash", "Money", "Coins" }) do
+		local v = ls:FindFirstChild(name)
+		if v then
+			local n, suf = tostring(v.Value):lower():gsub("[%$,%s]", ""):match("^([%d%.]+)(%a*)$")
+			if n and (suf == "" or SUFFIX[suf]) then
+				return tonumber(n) * (SUFFIX[suf] or 1)
+			end
+		end
+	end
+end
+
+-- Shop_Equip bisa dari mana saja, dipakai untuk mencari food tertinggi yang dimiliki
+local function findOwned()
+	local best = 1
 	for id = 2, MAX_FOOD do
-		if not (alive() and flags.food) then return end
-		local _, bought = call("Shop_Buy", id)
-		local _, equipped = call("Shop_Equip", id)
-		if id <= 5 then log("[food]", id, "buy=" .. show(bought), "equip=" .. show(equipped)) end
+		local _, res = call("Shop_Equip", id)
+		if type(res) ~= "table" or not res.Ok then break end
+		best = id
 		task.wait(0.15)
 	end
+	return best
+end
+
+local function tweenTo(cf)
+	local root = parts()
+	if not root then return end
+	if instantTP then
+		root.CFrame = cf
+		task.wait(0.3) -- beri waktu server membaca posisi baru
+		return
+	end
+	local time = math.max((root.Position - cf.Position).Magnitude / TWEEN_SPEED, 0.2)
+	local tw = game:GetService("TweenService"):Create(root, TweenInfo.new(time, Enum.EasingStyle.Linear), { CFrame = cf })
+	root.Anchored = true
+	tw:Play()
+	tw.Completed:Wait()
+	root.Anchored = false
+end
+
+local function buyFood()
+	if busy then return end
+	if not env.TFfA_Shop then
+		log("[food] posisi shop belum disimpan")
+		return
+	end
+	owned = owned or findOwned()
+	local nextId = owned + 1
+	if nextId > MAX_FOOD then return end
+
+	local money, price = getMoney(), PRICE[nextId]
+	if money and price then
+		if money < price then return end -- uang belum cukup, tidak usah ke shop
+	elseif os.clock() - lastTry < 120 then
+		return -- uang/harga tidak terbaca: coba tiap 2 menit saja
+	end
+	lastTry = os.clock()
+
+	local root = parts()
+	if not root or busy then return end
+	busy = true
+	local back = root.CFrame
+	local ok, err = pcall(function()
+		tweenTo(env.TFfA_Shop)
+		task.wait(0.5)
+		while alive() and flags.food and owned < MAX_FOOD do
+			local _, res = call("Shop_Buy", owned + 1)
+			if type(res) ~= "table" or not (res.Ok or res.Reason == "Owned") then
+				log("[food] berhenti di", owned + 1, show(res), "uang=" .. tostring(money))
+				break
+			end
+			owned += 1
+			call("Shop_Equip", owned)
+			log("[food] punya nomor", owned)
+			task.wait(0.4)
+		end
+		tweenTo(back)
+	end)
+	restore()
+	busy = false
+	if not ok then log("[error food]", err) end
 end
 
 local function loop(flag, getDelay, fn)
@@ -93,7 +241,7 @@ local function loop(flag, getDelay, fn)
 end
 
 loop("throw", function() return throwDelay end, doThrow)
-loop("food", function() return 30 end, buyFood)
+loop("food", function() return 5 end, buyFood)
 loop("bar", function() return 5 end, function() call("Stand_Upgrade") end)
 loop("pet", function() return 15 end, function() call("Plot_EquipBest") end)
 
@@ -104,10 +252,24 @@ local Auto = Main.CreatePage({ Title = "Auto" })
 local s1 = Auto.CreateSection("Lempar (tanpa tap)")
 s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v) flags.throw = v end)
 s1.CreateSlider({ Title = "Akurasi (%)", Min = 80, Max = 100, Default = 100 }, function(v) accuracy = v / 100 end)
-s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 2, Max = 20, Default = 5 }, function(v) throwDelay = v end)
+s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 5, Max = 30, Default = 10 }, function(v) throwDelay = v end)
+
+s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
+	calibrate, bestAcc, testTime = true, 0, 0.8
+	noti("Kalibrasi", "Diulang")
+end)
+s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
 
 local s2 = Auto.CreateSection("Progres")
+s2.CreateButton({ Title = "Simpan Posisi Shop (berdiri di shop)" }, function()
+	local root = parts()
+	if root then
+		env.TFfA_Shop = root.CFrame
+		noti("Tersimpan", "Posisi shop")
+	end
+end)
 s2.CreateToggle({ Title = "Auto Beli Food" }, function(v) flags.food = v end)
+s2.CreateToggle({ Title = "Instant TP (mati = tween)", Default = true }, function(v) instantTP = v end)
 s2.CreateToggle({ Title = "Auto Upgrade Bar" }, function(v) flags.bar = v end)
 s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end)
 
