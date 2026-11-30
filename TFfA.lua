@@ -1,4 +1,8 @@
--- Levian Hub | Throw Food For Animals
+--[[
+    Levian Hub | Throw Food For Animals
+    Source : Levian Hub (discord.gg/Mc2YpMT2cF)
+    Referensi cara loader : github.com/ummarxfarooq/mystrix-hub
+]]
 local UI_URL = "https://levianstore.my.id/LevianUI.lua" -- ganti kalau nama/lokasi file UI beda
 
 local Library = loadstring(game:HttpGet(UI_URL))()
@@ -341,6 +345,39 @@ s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
 	noti("Kalibrasi", "Diulang")
 end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
+
+---------------------------------------------------------------- perfect lewat modul game
+-- ThrowMeter punya field TestAutoTap: meter "tap sendiri", animasi tetap jalan
+local autoTapOn, autoTapValue = false, 0.6
+local meterModule
+
+local function applyAutoTap()
+	if not meterModule then
+		local m = game:GetService("ReplicatedStorage"):FindFirstChild("ThrowMeter", true)
+			or LP.PlayerScripts:FindFirstChild("ThrowMeter", true)
+		if not m then return noti("Gagal", "Modul ThrowMeter tidak ketemu") end
+		local ok, res = pcall(require, m)
+		if not ok or type(res) ~= "table" then return noti("Gagal", "require ThrowMeter: " .. tostring(res)) end
+		meterModule = res
+		meterModule.LevianOld = meterModule.LevianOld or { value = meterModule.TestAutoTap }
+	end
+	if autoTapOn then
+		meterModule.TestAutoTap = autoTapValue
+	else
+		meterModule.TestAutoTap = meterModule.LevianOld.value
+	end
+	log("[autotap]", autoTapOn, autoTapValue)
+end
+
+local s5 = Auto.CreateSection("Perfect dengan animasi (lempar manual)")
+s5.CreateToggle({ Title = "Auto Tap Meter" }, function(v)
+	autoTapOn = v
+	applyAutoTap()
+end)
+s5.CreateSlider({ Title = "Nilai tap (cari yang +20)", Min = 0, Max = 100, Default = 60 }, function(v)
+	autoTapValue = v / 100
+	if autoTapOn then applyAutoTap() end
+end)
 
 local s2 = Auto.CreateSection("Progres")
 s2.CreateButton({ Title = "Setel Shop (cukup sekali)" }, function()
