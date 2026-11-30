@@ -1,7 +1,4 @@
---[[
-	LevianUI - library UI
-]]
-
+-- LevianUI - library UI
 local Library = {}
 
 local TweenService = game:GetService("TweenService")
@@ -21,7 +18,6 @@ local Theme = {
 Library.GuiName = "Levian Hub GUI"
 Library.LogoUrl = "https://levianstore.my.id/levian_logo.png"
 
----------------------------------------------------------------- helper
 local function new(class, props, parent)
 	local o = Instance.new(class)
 	for k, v in pairs(props or {}) do
@@ -41,7 +37,6 @@ local function tween(o, props, t)
 	TweenService:Create(o, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props):Play()
 end
 
--- buang argumen pertama jika dipanggil dengan gaya titik dua (obj:Method(...))
 local function args(self, ...)
 	local first = ...
 	if first == self then
@@ -130,7 +125,6 @@ local function safeObj(t)
 	})
 end
 
----------------------------------------------------------------- logo
 function Library.ApplyLogo(btn)
 	local src = Library.LogoUrl
 	if type(src) ~= "string" or src == "" or not btn or btn:FindFirstChild("LevianLogo") then
@@ -180,7 +174,6 @@ function Library.ApplyLogo(btn)
 	return true
 end
 
----------------------------------------------------------------- notifikasi
 local notiHolder
 local function ensureNotiHolder()
 	if notiHolder and notiHolder.Parent then
@@ -239,7 +232,6 @@ function Library.CreateNoti(...)
 end
 Library.CreateNotification = Library.CreateNoti
 
----------------------------------------------------------------- keybind global
 local function addBind(spec, cb)
 	spec = norm(spec)
 	local key = spec.Key or spec.Default or Enum.KeyCode.RightControl
@@ -285,11 +277,9 @@ function Library.CreateBind(...)
 	return addBind(args(Library, ...))
 end
 
----------------------------------------------------------------- window
 function Library.CreateMain(...)
 	local spec = norm(args(Library, ...))
 
-	-- hapus UI lama kalau ada
 	pcall(function()
 		for _, n in ipairs({ Library.GuiName, "LevianUI Toggle" }) do
 			local old = game:GetService("CoreGui"):FindFirstChild(n)
@@ -312,7 +302,6 @@ function Library.CreateMain(...)
 	corner(win, 10)
 	new("UIStroke", { Color = Theme.Accent, Transparency = 0.6, Thickness = 1 }, win)
 
-	-- title bar
 	local bar = new("Frame", { BackgroundColor3 = Theme.Panel, Size = UDim2.new(1, 0, 0, 36) }, win)
 	corner(bar, 10)
 	new("Frame", { BackgroundColor3 = Theme.Panel, Size = UDim2.new(1, 0, 0, 10), Position = UDim2.new(0, 0, 1, -10), BorderSizePixel = 0 }, bar)
@@ -336,7 +325,6 @@ function Library.CreateMain(...)
 	local minBtn = barBtn("-", -34)
 	makeDraggable(bar, win)
 
-	-- sidebar + isi
 	local side = new("ScrollingFrame", {
 		BackgroundColor3 = Theme.Panel,
 		Position = UDim2.new(0, 8, 0, 44),
@@ -396,7 +384,6 @@ function Library.CreateMain(...)
 		activePage = p
 	end
 
-	---------------------------------------------------------------- page
 	function Main.CreatePage(...)
 		local ps = norm(args(Main, ...))
 		local name = ps.Page_Title or ps.Page_Name or ps.Title or ps.Name or ("Page " .. (#pages + 1))
@@ -436,7 +423,6 @@ function Library.CreateMain(...)
 
 		local sectionCount = 0
 
-		------------------------------------------------------------ section
 		function Page.CreateSection(...)
 			local ss = norm(args(Page, ...))
 			sectionCount += 1
@@ -467,7 +453,6 @@ function Library.CreateMain(...)
 				return r
 			end
 
-			---------------------------------------------------- toggle
 			function Section.CreateToggle(...)
 				local sp, cb = args(Section, ...)
 				sp = norm(sp)
@@ -529,7 +514,6 @@ function Library.CreateMain(...)
 				return obj
 			end
 
-			---------------------------------------------------- button
 			function Section.CreateButton(...)
 				local sp, cb = args(Section, ...)
 				sp = norm(sp)
@@ -560,7 +544,6 @@ function Library.CreateMain(...)
 				return obj
 			end
 
-			---------------------------------------------------- label
 			function Section.CreateLabel(...)
 				local sp = norm((args(Section, ...)))
 				local row = element(30)
@@ -583,7 +566,6 @@ function Library.CreateMain(...)
 				return obj
 			end
 
-			---------------------------------------------------- slider
 			function Section.CreateSlider(...)
 				local sp, cb = args(Section, ...)
 				sp = norm(sp)
@@ -665,7 +647,6 @@ function Library.CreateMain(...)
 				return obj
 			end
 
-			---------------------------------------------------- dropdown
 			function Section.CreateDropdown(...)
 				local sp, cb = args(Section, ...)
 				sp = norm(sp)
@@ -847,7 +828,6 @@ function Library.CreateMain(...)
 				return obj
 			end
 
-			---------------------------------------------------- box
 			function Section.CreateBox(...)
 				local sp, cb = args(Section, ...)
 				sp = norm(sp)
