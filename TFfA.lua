@@ -25,7 +25,19 @@ local Foods = {
 	{ "Orange", 20000 }, { "Pear", 200000 }, { "Cheese", 1000000 },
 }
 
+---------------------------------------------------------------- log
+local logs = {}
+local function log(...)
+	local t = {}
+	for i = 1, select("#", ...) do t[#t + 1] = tostring((select(i, ...))) end
+	local line = os.date("%H:%M:%S") .. " " .. table.concat(t, " ")
+	logs[#logs + 1] = line
+	if #logs > 300 then table.remove(logs, 1) end
+	print("[TFfA]", line)
+end
+
 local function noti(t, d)
+	log(t, d)
 	Library.CreateNoti({ Title = t, Desc = d, ShowTime = 5 })
 end
 
@@ -87,7 +99,7 @@ local function record(key, words)
 		recording = nil
 		local pick
 		for _, c in ipairs(list) do
-			print("[TFfA rekam]", describe(c))
+			log("[rekam " .. key .. "]", describe(c))
 			local n = c.remote.Name:lower()
 			for _, w in ipairs(words) do
 				if not pick and n:find(w) then pick = c end
@@ -103,13 +115,14 @@ end
 
 local function send(c, args)
 	args = args or c.args
-	pcall(function()
+	local ok, err = pcall(function()
 		if c.method == "InvokeServer" then
 			c.remote:InvokeServer(table.unpack(args, 1, args.n))
 		else
 			c.remote:FireServer(table.unpack(args, 1, args.n))
 		end
 	end)
+	if not ok then log("[error kirim]", err) end
 end
 
 ---------------------------------------------------------------- beli food terbaik
@@ -175,13 +188,15 @@ conn = RunService.RenderStepped:Connect(function()
 			local text = o.Text
 			if text ~= s.last then
 				s.last = text
-				local n = tonumber(text:match("^%s*(%d+)%s*$"))
+				local n = tonumber(text:gsub("<[^>]->", ""):match("^%s*%+(%d+)%s*$"))
 				if n and n >= 1 and n <= 20 then
-					s.hits = (now - s.t < 0.5) and s.hits + 1 or 1
+					s.hits = (now - s.t < 0.8) and s.hits + 1 or 1
 					s.t = now
-					-- hits >= 4 supaya hitung mundur biasa tidak ikut ter-tap
-					if s.hits >= 4 and n >= target and o.Visible and now - lastTap > 1.5 then
+					if s.hits == 3 then log("[meter]", o:GetFullName()) end
+					-- hits >= 3 supaya teks "+N" yang cuma muncul sekali tidak ikut ter-tap
+					if s.hits >= 3 and n >= target and o.Visible and now - lastTap > 1.5 then
 						lastTap = now
+						log("[tap] angka", n)
 						task.spawn(tap)
 					end
 				end
@@ -194,7 +209,10 @@ end)
 local function loop(flag, delayTime, fn)
 	task.spawn(function()
 		while alive() do
-			if flags[flag] then pcall(fn) end
+			if flags[flag] then
+				local ok, err = pcall(fn)
+				if not ok then log("[error " .. flag .. "]", err) end
+			end
 			task.wait(delayTime)
 		end
 	end)
@@ -223,5 +241,42 @@ s3.CreateLabel("Tekan tombol, lalu lakukan manual")
 s3.CreateButton({ Title = "Rekam: Beli Food" }, function() record("food", { "food", "buy", "purchase" }) end)
 s3.CreateButton({ Title = "Rekam: Upgrade Bar" }, function() record("bar", { "bar", "upgrade", "pull" }) end)
 s3.CreateButton({ Title = "Rekam: Equip Best Pet" }, function() record("pet", { "best", "equip", "place" }) end)
+
+---------------------------------------------------------------- tab log
+local function copyText(text)
+	if writefile then pcall(writefile, "TFfA_log.txt", text) end
+	local clip = setclipboard or toclipboard
+	if clip and pcall(clip, text) then
+		noti("Tersalin", "Paste di chat")
+	else
+		noti("Gagal copy", "Cek file TFfA_log.txt di folder workspace")
+	end
+end
+
+local LogPage = Main.CreatePage({ Title = "Log" })
+local s4 = LogPage.CreateSection("Log")
+s4.CreateButton({ Title = "Copy Log" }, function()
+	copyText(table.concat(logs, "\n"))
+end)
+s4.CreateButton({ Title = "Copy GUI Lempar (saat bar muncul)" }, function()
+	local out = {}
+	for _, o in ipairs(pg:GetDescendants()) do
+		if o:IsA("GuiObject") then
+			-- hanya yang benar-benar tampil di layar
+			local v, p = true, o
+			while p and p ~= pg do
+				if p:IsA("GuiObject") and not p.Visible then v = false end
+				if p:IsA("ScreenGui") and not p.Enabled then v = false end
+				p = p.Parent
+			end
+			if v then
+				local pos, size = o.AbsolutePosition, o.AbsoluteSize
+				out[#out + 1] = string.format("%s [%s] pos=%d,%d size=%d,%d %s", o:GetFullName(), o.ClassName,
+					pos.X, pos.Y, size.X, size.Y, o:IsA("TextLabel") and ("text=" .. o.Text) or "")
+			end
+		end
+	end
+	copyText(table.concat(out, "\n"))
+end)
 
 noti("Levian Hub", "Buka tab Rekam dulu")
