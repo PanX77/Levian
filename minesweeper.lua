@@ -1879,7 +1879,7 @@ FS.CreateToggle({ Title = "Auto Farm", Desc = "Auto flag and open safe blocks", 
 		stopWalking()
 	end
 end)
-FS.CreateDropdown({ Title = "Walking style", List = { "Human", "Robot" }, Default = F.Human and "Human" or "Robot" }, function(v)
+FS.CreateDropdown({ Title = "Walking mode", List = { "Human", "Robot" }, Default = F.Human and "Human" or "Robot" }, function(v)
 	F.Human = (v == "Human")
 	saveSettings()
 end)
@@ -1893,14 +1893,14 @@ local EventPage = Main:CreatePage({ Page_Name = "Events", Page_Title = "Events" 
 
 local EV = EventPage.CreateSection("Halloween Event")
 lblEvent = EV.CreateLabel("Event: idle")
-EV.CreateToggle({ Title = "Auto join event", Desc = 'Presses "Yes" on the event round vote', Default = F.AutoEvent }, function(v)
+EV.CreateToggle({ Title = "Auto join event", Default = F.AutoEvent }, function(v)
 	F.AutoEvent = v
 	saveSettings()
 	if v then
 		task.spawn(eventLoop, 0.05)
 	end
 end)
-EV.CreateToggle({ Title = "Auto join secret event", Desc = 'Spams the vote "Yes" button, even while hidden, until it opens', Default = F.AutoSecret }, function(v)
+EV.CreateToggle({ Title = "Auto join secret event", Default = F.AutoSecret }, function(v)
 	F.AutoSecret = v
 	saveSettings()
 	if v then
