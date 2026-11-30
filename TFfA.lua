@@ -92,6 +92,15 @@ local function restore(snap)
 end
 
 ---------------------------------------------------------------- lempar
+-- posisi lempar sama di semua server, jadi disimpan ke file
+local THROW_FILE = "TFfA_throwpos.txt"
+pcall(function()
+	if env.TFfA_Throw or not (isfile and isfile(THROW_FILE)) then return end
+	local n = {}
+	for v in readfile(THROW_FILE):gmatch("[^,%s]+") do n[#n + 1] = tonumber(v) end
+	if #n == 12 then env.TFfA_Throw = CFrame.new(table.unpack(n)) end
+end)
+
 local function throwOnce()
 	local root = parts()
 	if env.TFfA_Throw and root then
@@ -101,7 +110,11 @@ local function throwOnce()
 	local ok, start = call("Throw_Start")
 	if not ok or type(start) ~= "table" or not start.Ok then
 		log("[Throw_Start gagal]", show(start))
-		task.wait(3)
+		local reason = type(start) == "table" and start.Reason
+		if reason == "Busy" then
+			call("Throw_Revealed") -- coba tutup sesi lempar yang masih menggantung
+		end
+		task.wait((reason == "Busy" or reason == "Cooldown") and 10 or 3)
 		return
 	end
 	local used = calibrate and testTime or meterTime
@@ -264,6 +277,9 @@ s1.CreateButton({ Title = "Simpan Posisi Lempar (berdiri di area)" }, function()
 	local root = parts()
 	if root then
 		env.TFfA_Throw = root.CFrame
+		if writefile then
+			pcall(writefile, THROW_FILE, table.concat({ root.CFrame:GetComponents() }, ","))
+		end
 		noti("Tersimpan", "Posisi lempar")
 	end
 end)
@@ -305,5 +321,45 @@ local LogPage = Main.CreatePage({ Title = "Log" })
 local s4 = LogPage.CreateSection("Log")
 s4.CreateButton({ Title = "Copy Log" }, function()
 	copyText(table.concat(logs, "\n"))
+end)
+s4.CreateButton({ Title = "Copy Map (untuk auto posisi)" }, function()
+	local root = parts()
+	local out = { "player=" .. LP.Name .. " id=" .. LP.UserId, "posisi=" .. tostring(root and root.Position) }
+	local words = { "plot", "base", "shop", "stand", "food", "bar", "pull", "train" }
+	for _, o in ipairs(workspace:GetDescendants()) do
+		if #out >= 400 then break end
+		local name, hit = o.Name:lower(), false
+		for _, w in ipairs(words) do
+			if name:find(w) then hit = true end
+		end
+		local attrs = {}
+		for k, v in pairs(o:GetAttributes()) do
+			attrs[#attrs + 1] = k .. "=" .. tostring(v)
+			if tostring(k):lower():find("owner") then hit = true end
+		end
+		if o:IsA("ProximityPrompt") then
+			hit = true
+			attrs[#attrs + 1] = "prompt=" .. o.ActionText .. "/" .. o.ObjectText
+		elseif o:IsA("TextLabel") and (o.Text:find(LP.DisplayName, 1, true) or o.Text:lower():find("food")) then
+			hit = true
+			attrs[#attrs + 1] = "text=" .. o.Text
+		elseif o:IsA("ObjectValue") or o:IsA("StringValue") then
+			if name:find("owner") then
+				hit = true
+				attrs[#attrs + 1] = "value=" .. tostring(o.Value)
+			end
+		end
+		-- lewati part kecil di dalam model supaya log tidak penuh
+		if hit and not (o:IsA("BasePart") and #attrs == 0 and o.Parent:IsA("Model")) then
+			local pos = ""
+			if o:IsA("Model") then
+				pos = " pos=" .. tostring(o:GetPivot().Position)
+			elseif o:IsA("BasePart") then
+				pos = " pos=" .. tostring(o.Position)
+			end
+			out[#out + 1] = o:GetFullName() .. " [" .. o.ClassName .. "]" .. pos .. " " .. table.concat(attrs, "; ")
+		end
+	end
+	copyText(table.concat(out, "\n"))
 end)
 noti("Levian Hub", "Siap")
