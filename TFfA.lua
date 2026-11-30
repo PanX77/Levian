@@ -93,6 +93,11 @@ end
 
 ---------------------------------------------------------------- lempar
 local function throwOnce()
+	local root = parts()
+	if env.TFfA_Throw and root then
+		root.CFrame = env.TFfA_Throw
+		task.wait(0.5)
+	end
 	local ok, start = call("Throw_Start")
 	if not ok or type(start) ~= "table" or not start.Ok then
 		log("[Throw_Start gagal]", show(start))
@@ -219,9 +224,10 @@ local function buyFood()
 			log("[food] punya nomor", owned)
 			task.wait(0.4)
 		end
-		tweenTo(back)
 	end)
-	restore()
+	tweenTo(back) -- tetap kembali walaupun pembelian error
+	local r2 = parts()
+	if r2 then r2.Anchored = false end -- jangan ubah speed/kamera di sini
 	busy = false
 	if not ok then log("[error food]", err) end
 end
@@ -254,6 +260,17 @@ s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v) flags.throw = v en
 s1.CreateSlider({ Title = "Akurasi (%)", Min = 80, Max = 100, Default = 100 }, function(v) accuracy = v / 100 end)
 s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 5, Max = 30, Default = 10 }, function(v) throwDelay = v end)
 
+s1.CreateButton({ Title = "Simpan Posisi Lempar (berdiri di area)" }, function()
+	local root = parts()
+	if root then
+		env.TFfA_Throw = root.CFrame
+		noti("Tersimpan", "Posisi lempar")
+	end
+end)
+s1.CreateButton({ Title = "Reset Karakter (respawn)" }, function()
+	local _, hum = parts()
+	if hum then hum.Health = 0 end
+end)
 s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
 	calibrate, bestAcc, testTime = true, 0, 0.8
 	noti("Kalibrasi", "Diulang")
