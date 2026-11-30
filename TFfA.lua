@@ -20,7 +20,7 @@ local DEFAULT_THROW = CFrame.new(0, 5.598025321960449, -45, 1, 0, 0, 0, 1, 0, 0,
 -- posisi shop relatif terhadap plot sendiri
 local DEFAULT_SHOP = CFrame.new(28.527481079101562, 3.498013973236084, 10.444183349609375, -0.9180161356925964, -2.2027333290708384e-09, -0.39654308557510376, 1.7877624713946716e-08, 1, -4.694239308378201e-08, 0.39654308557510376, -5.0183121658164964e-08, -0.9180161356925964)
 local TARGET_ACC = 0.97
-local bestAcc, bestTime, testTime = 0, 0.94, 0.94
+local bestAcc, bestTime, testTime = 0, 0.96, 0.96
 local fineStep, badCount = 0, 0
 local FINE = { 0.02, -0.02, 0.04, -0.04, 0.06, -0.06, 0.01, -0.01, 0.03, -0.03 }
 local TIME_FILE = "TFfA_timing.txt"
@@ -380,7 +380,7 @@ s1.CreateButton({ Title = "Reset Karakter (respawn)" }, function()
 	if hum then hum.Health = 0 end
 end)
 s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
-	bestAcc, bestTime, testTime, fineStep, badCount = 0, 0.94, 0.94, 0, 0
+	bestAcc, bestTime, testTime, fineStep, badCount = 0, 0.96, 0.96, 0, 0
 	noti("Kalibrasi", "Diulang")
 end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
@@ -404,6 +404,27 @@ s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end
 
 env.TFfA_Throw = env.TFfA_Throw or DEFAULT_THROW
 shopOffset = shopOffset or DEFAULT_SHOP
+
+---------------------------------------------------------------- sembunyikan meter bawaan
+-- game memunculkan meter sendiri saat karakter ada di area lempar
+task.spawn(function()
+	local hidden
+	while alive() do
+		local gui = LP.PlayerGui:FindFirstChild("ThrowSequence")
+		local meter = gui and gui:FindFirstChild("Meter")
+		if flags.throw then
+			if meter and meter.Visible then
+				meter.Visible = false
+				hidden = meter
+			end
+		elseif hidden then
+			hidden.Visible = true
+			hidden = nil
+		end
+		task.wait()
+	end
+	if hidden then hidden.Visible = true end
+end)
 
 ---------------------------------------------------------------- tab log
 local function copyText(text)
