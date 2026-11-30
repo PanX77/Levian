@@ -1,0 +1,227 @@
+-- Levian Hub | Throw Food For Animals
+local UI_URL = "https://levianstore.my.id/LevianUI.lua" -- ganti kalau nama/lokasi file UI beda
+
+local Library = loadstring(game:HttpGet(UI_URL))()
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local VIM = game:GetService("VirtualInputManager")
+local LP = Players.LocalPlayer
+local env = getgenv()
+
+-- matikan loop lama kalau script dijalankan ulang
+env.TFfA_Run = (env.TFfA_Run or 0) + 1
+local RUN = env.TFfA_Run
+local function alive() return env.TFfA_Run == RUN end
+
+env.TFfA_Saved = env.TFfA_Saved or {} -- hasil rekaman remote
+local Saved = env.TFfA_Saved
+
+local flags = { perfect = false, food = false, bar = false, pet = false }
+local target = 20
+
+-- Urutan food dari wiki/panduan (tier awal). Tambahkan sendiri tier berikutnya.
+local Foods = {
+	{ "Apple", 30 }, { "Banana", 150 }, { "Toast", 4000 },
+	{ "Orange", 20000 }, { "Pear", 200000 }, { "Cheese", 1000000 },
+}
+
+local function noti(t, d)
+	Library.CreateNoti({ Title = t, Desc = d, ShowTime = 5 })
+end
+
+---------------------------------------------------------------- uang
+local suffix = { k = 1e3, m = 1e6, b = 1e9, t = 1e12, qa = 1e15, qi = 1e18 }
+local function parseMoney(v)
+	if type(v) == "number" then return v end
+	local s = tostring(v):lower():gsub("[%$,%s]", "")
+	local n, suf = s:match("^([%d%.]+)(%a*)$")
+	if not n then return nil end
+	return (tonumber(n) or 0) * (suffix[suf] or 1)
+end
+
+local function getMoney()
+	local ls = LP:FindFirstChild("leaderstats")
+	if not ls then return nil end
+	for _, name in ipairs({ "Cash", "Money", "Coins" }) do
+		local v = ls:FindFirstChild(name)
+		if v then return parseMoney(v.Value) end
+	end
+	return nil
+end
+
+---------------------------------------------------------------- perekam remote
+local recording = nil -- { key, words, list }
+
+if not env.TFfA_Hooked and hookmetamethod and getnamecallmethod then
+	env.TFfA_Hooked = true
+	local old
+	old = hookmetamethod(game, "__namecall", function(self, ...)
+		local method = getnamecallmethod()
+		local rec = env.TFfA_Recording
+		if rec and not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
+			table.insert(rec, { remote = self, method = method, args = table.pack(...) })
+		end
+		return old(self, ...)
+	end)
+end
+
+local function describe(c)
+	local a = {}
+	for i = 1, c.args.n do
+		a[i] = typeof(c.args[i]) .. ":" .. tostring(c.args[i])
+	end
+	return c.remote:GetFullName() .. " | " .. c.method .. " | " .. table.concat(a, ", ")
+end
+
+local function record(key, words)
+	if not env.TFfA_Hooked then
+		return noti("Tidak didukung", "Executor tidak punya hookmetamethod")
+	end
+	if recording then return noti("Tunggu", "Masih merekam") end
+	recording = key
+	env.TFfA_Recording = {}
+	noti("Merekam 8 detik", "Lakukan aksinya MANUAL 1x sekarang")
+	task.delay(8, function()
+		local list = env.TFfA_Recording or {}
+		env.TFfA_Recording = nil
+		recording = nil
+		local pick
+		for _, c in ipairs(list) do
+			print("[TFfA rekam]", describe(c))
+			local n = c.remote.Name:lower()
+			for _, w in ipairs(words) do
+				if not pick and n:find(w) then pick = c end
+			end
+		end
+		pick = pick or list[#list]
+		if not pick then return noti("Gagal", "Tidak ada remote tertangkap") end
+		Saved[key] = pick
+		if setclipboard then setclipboard(describe(pick)) end
+		noti("Tersimpan: " .. key, pick.remote.Name)
+	end)
+end
+
+local function send(c, args)
+	args = args or c.args
+	pcall(function()
+		if c.method == "InvokeServer" then
+			c.remote:InvokeServer(table.unpack(args, 1, args.n))
+		else
+			c.remote:FireServer(table.unpack(args, 1, args.n))
+		end
+	end)
+end
+
+---------------------------------------------------------------- beli food terbaik
+local function buyFood()
+	local c = Saved.food
+	if not c then return end
+	local slot
+	for i = 1, c.args.n do
+		for _, f in ipairs(Foods) do
+			if c.args[i] == f[1] then slot = i end
+		end
+	end
+	if not slot then
+		return send(c) -- remote tipe "beli food berikutnya"
+	end
+	local money = getMoney()
+	if not money then return end
+	-- shop dibeli berurutan: coba dari yang murah sampai termahal yang terjangkau
+	for _, f in ipairs(Foods) do
+		money = getMoney() or 0
+		if money >= f[2] then
+			local args = table.pack(table.unpack(c.args, 1, c.args.n))
+			args[slot] = f[1]
+			send(c, args)
+			task.wait(0.4)
+		end
+	end
+end
+
+---------------------------------------------------------------- auto perfect
+-- Mencari teks angka (1-20) yang berubah cepat, lalu tap saat mencapai target
+local watched = {}
+local lastTap = 0
+
+local function tap()
+	local size = workspace.CurrentCamera.ViewportSize
+	local x, y = size.X * 0.75, size.Y * 0.5
+	VIM:SendMouseButtonEvent(x, y, 0, true, game, 0)
+	task.wait()
+	VIM:SendMouseButtonEvent(x, y, 0, false, game, 0)
+end
+
+local function watch(o)
+	if o:IsA("TextLabel") then watched[o] = watched[o] or { last = nil, hits = 0, t = 0 } end
+end
+local pg = LP:WaitForChild("PlayerGui")
+for _, o in ipairs(pg:GetDescendants()) do watch(o) end
+local addedConn = pg.DescendantAdded:Connect(watch)
+
+local conn
+conn = RunService.RenderStepped:Connect(function()
+	if not alive() then
+		conn:Disconnect()
+		addedConn:Disconnect()
+		return
+	end
+	if not flags.perfect then return end
+	local now = os.clock()
+	for o, s in pairs(watched) do
+		if not o.Parent then
+			watched[o] = nil
+		else
+			local text = o.Text
+			if text ~= s.last then
+				s.last = text
+				local n = tonumber(text:match("^%s*(%d+)%s*$"))
+				if n and n >= 1 and n <= 20 then
+					s.hits = (now - s.t < 0.5) and s.hits + 1 or 1
+					s.t = now
+					-- hits >= 4 supaya hitung mundur biasa tidak ikut ter-tap
+					if s.hits >= 4 and n >= target and o.Visible and now - lastTap > 1.5 then
+						lastTap = now
+						task.spawn(tap)
+					end
+				end
+			end
+		end
+	end
+end)
+
+---------------------------------------------------------------- loop auto
+local function loop(flag, delayTime, fn)
+	task.spawn(function()
+		while alive() do
+			if flags[flag] then pcall(fn) end
+			task.wait(delayTime)
+		end
+	end)
+end
+
+loop("food", 5, buyFood)
+loop("bar", 5, function() if Saved.bar then send(Saved.bar) end end)
+loop("pet", 15, function() if Saved.pet then send(Saved.pet) end end)
+
+---------------------------------------------------------------- UI
+local Main = Library.CreateMain({ Title = "Levian Hub", Desc = " | Throw Food" })
+local Auto = Main.CreatePage({ Title = "Auto" })
+local Rec = Main.CreatePage({ Title = "Rekam" })
+
+local s1 = Auto.CreateSection("Lempar")
+s1.CreateToggle({ Title = "Auto Perfect" }, function(v) flags.perfect = v end)
+s1.CreateSlider({ Title = "Tap saat angka", Min = 15, Max = 20, Default = 20 }, function(v) target = v end)
+
+local s2 = Auto.CreateSection("Progres")
+s2.CreateToggle({ Title = "Auto Beli Food" }, function(v) flags.food = v end)
+s2.CreateToggle({ Title = "Auto Upgrade Bar" }, function(v) flags.bar = v end)
+s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end)
+
+local s3 = Rec.CreateSection("Rekam dulu (1x per server)")
+s3.CreateLabel("Tekan tombol, lalu lakukan manual")
+s3.CreateButton({ Title = "Rekam: Beli Food" }, function() record("food", { "food", "buy", "purchase" }) end)
+s3.CreateButton({ Title = "Rekam: Upgrade Bar" }, function() record("bar", { "bar", "upgrade", "pull" }) end)
+s3.CreateButton({ Title = "Rekam: Equip Best Pet" }, function() record("pet", { "best", "equip", "place" }) end)
+
+noti("Levian Hub", "Buka tab Rekam dulu")
