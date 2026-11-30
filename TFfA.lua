@@ -59,6 +59,7 @@ local function preciseWait(sec)
 	task.wait(sec - 0.05)
 	while os.clock() < finish do end
 end
+local quickBack = true
 local busy = false -- supaya lempar dan beli food tidak teleport bersamaan
 local MAX_FOOD = 38 -- jumlah food di shop
 
@@ -147,13 +148,17 @@ pcall(function()
 	if #n == 12 then env.TFfA_Throw = CFrame.new(table.unpack(n)) end
 end)
 
-local function throwOnce()
+local function throwOnce(before)
 	local root = parts()
 	if env.TFfA_Throw and root then
 		root.CFrame = env.TFfA_Throw
-		task.wait(0.5)
+		task.wait(quickBack and 0.25 or 0.5)
 	end
 	local ok, start = call("Throw_Start")
+	if quickBack and before then
+		-- keluar dari area supaya meter bawaan game tidak mengunci karakter
+		task.defer(restore, before)
+	end
 	if not ok or type(start) ~= "table" or not start.Ok then
 		log("[Throw_Start gagal]", show(start))
 		local reason = type(start) == "table" and start.Reason
@@ -188,7 +193,7 @@ local function doThrow()
 	end
 	busy = true
 	local before = snapshot()
-	local ok, err = pcall(throwOnce)
+	local ok, err = pcall(throwOnce, before)
 	task.wait(0.5)
 	restore(before)
 	busy = false
@@ -363,6 +368,7 @@ local Auto = Main.CreatePage({ Title = "Auto" })
 
 local s1 = Auto.CreateSection("Lempar (tanpa tap)")
 s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v) flags.throw = v end)
+s1.CreateToggle({ Title = "Langsung kembali dari area", Default = true }, function(v) quickBack = v end)
 s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 5, Max = 30, Default = 10 }, function(v) throwDelay = v end)
 
 s1.CreateButton({ Title = "Simpan Posisi Lempar (berdiri di area)" }, function()
@@ -491,5 +497,57 @@ s4.CreateButton({ Title = "Copy Posisi (untuk ditanam)" }, function()
 		return cf and ("CFrame.new(" .. table.concat({ cf:GetComponents() }, ", ") .. ")") or "belum disetel"
 	end
 	copyText("DEFAULT_THROW = " .. fmt(env.TFfA_Throw) .. "\nDEFAULT_SHOP = " .. fmt(shopOffset))
+end)
+s4.CreateButton({ Title = "Rekam Rep (20 detik)" }, function()
+	if not (hookmetamethod and getnamecallmethod) then
+		return noti("Tidak didukung", "Executor tidak punya hookmetamethod")
+	end
+	if env.TFfA_Rec3 then return end
+	if not env.TFfA_Hooked3 then
+		env.TFfA_Hooked3 = true
+		local old
+		old = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			local rec = env.TFfA_Rec3
+			if rec and not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
+				rec[#rec + 1] = { self, method, table.pack(...) }
+				if setnamecallmethod then setnamecallmethod(method) end
+			end
+			return old(self, ...)
+		end)
+	end
+	env.TFfA_Rec3 = {}
+	noti("Merekam 20 detik", "Mulai rep, tekan 2x, lalu STOP")
+	task.delay(20, function()
+		local count = {}
+		for _, c in ipairs(env.TFfA_Rec3 or {}) do
+			local path = c[1]:GetFullName()
+			count[path] = (count[path] or 0) + 1
+			if not path:find("Analytics") and count[path] <= 3 then
+				local a = {}
+				for i = 1, c[3].n do a[i] = typeof(c[3][i]) .. ":" .. show(c[3][i]) end
+				log("[rep]", path, c[2], table.concat(a, ", "))
+			end
+		end
+		env.TFfA_Rec3 = nil
+		noti("Rekam selesai", "Tekan Copy Log")
+	end)
+end)
+s4.CreateButton({ Title = "Copy Tombol di Layar (saat ada 2x)" }, function()
+	local out = {}
+	for _, o in ipairs(LP.PlayerGui:GetDescendants()) do
+		if o:IsA("GuiButton") or o:IsA("TextLabel") then
+			local visible, p = true, o
+			while p and p ~= LP.PlayerGui do
+				if p:IsA("GuiObject") and not p.Visible then visible = false end
+				if p:IsA("ScreenGui") and not p.Enabled then visible = false end
+				p = p.Parent
+			end
+			if visible then
+				out[#out + 1] = o:GetFullName() .. " [" .. o.ClassName .. "] " .. ((o:IsA("TextLabel") or o:IsA("TextButton")) and o.Text or "")
+			end
+		end
+	end
+	copyText(table.concat(out, "\n"))
 end)
 noti("Levian Hub", "Siap")
