@@ -152,6 +152,30 @@ local function doThrow()
 end
 
 ---------------------------------------------------------------- beli food
+---------------------------------------------------------------- plot sendiri
+local function myPlot()
+	local plots = workspace:FindFirstChild("Plots")
+	if not plots then return end
+	for _, plot in ipairs(plots:GetChildren()) do
+		if plot:GetAttribute("OwnerUserId") == LP.UserId then return plot end
+	end
+end
+
+-- posisi shop disimpan RELATIF terhadap plot, jadi berlaku di plot mana pun
+local SHOP_FILE = "TFfA_shopoffset.txt"
+local shopOffset
+pcall(function()
+	if not (isfile and isfile(SHOP_FILE)) then return end
+	local n = {}
+	for v in readfile(SHOP_FILE):gmatch("[^,%s]+") do n[#n + 1] = tonumber(v) end
+	if #n == 12 then shopOffset = CFrame.new(table.unpack(n)) end
+end)
+
+local function shopCF()
+	local plot = myPlot()
+	if plot and shopOffset then return plot.CFrame * shopOffset end
+end
+
 -- harga per nomor food (id 2-7 dari panduan), tier di atasnya belum diketahui
 local PRICE = { [2] = 30, [3] = 150, [4] = 4000, [5] = 20000, [6] = 200000, [7] = 1000000 }
 local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12 }
@@ -203,8 +227,8 @@ end
 
 local function buyFood()
 	if busy then return end
-	if not env.TFfA_Shop then
-		log("[food] posisi shop belum disimpan")
+	if not shopCF() then
+		log("[food] shop belum disetel / plot tidak ketemu")
 		return
 	end
 	owned = owned or findOwned()
@@ -224,7 +248,7 @@ local function buyFood()
 	busy = true
 	local back = root.CFrame
 	local ok, err = pcall(function()
-		tweenTo(env.TFfA_Shop)
+		tweenTo(shopCF())
 		task.wait(0.5)
 		while alive() and flags.food and owned < MAX_FOOD do
 			local _, res = call("Shop_Buy", owned + 1)
@@ -261,7 +285,32 @@ end
 
 loop("throw", function() return throwDelay end, doThrow)
 loop("food", function() return 5 end, buyFood)
-loop("bar", function() return 5 end, function() call("Stand_Upgrade") end)
+local function upgradeBar()
+	if busy then return end
+	local _, res = call("Stand_Upgrade")
+	if type(res) == "table" and res.Reason == "TooFar" then
+		local plot, root = myPlot(), parts()
+		local server = plot and plot:FindFirstChild("Server")
+		local stand = server and server:FindFirstChild("PullUpStand")
+		if not stand or not root then return log("[bar] stand tidak ketemu") end
+		busy = true
+		local back = root.CFrame
+		local pos = stand:GetPivot().Position
+		local ok, err = pcall(function()
+			tweenTo(CFrame.new(pos.X, root.Position.Y, pos.Z))
+			task.wait(0.5)
+			_, res = call("Stand_Upgrade")
+		end)
+		tweenTo(back)
+		busy = false
+		if not ok then log("[error bar]", err) end
+	end
+	if type(res) == "table" and not res.Ok then
+		log("[bar]", show(res))
+		task.wait(55) -- uang kurang dsb: jangan bolak-balik terus
+	end
+end
+loop("bar", function() return 5 end, upgradeBar)
 loop("pet", function() return 15 end, function() call("Plot_EquipBest") end)
 
 ---------------------------------------------------------------- UI
@@ -294,12 +343,16 @@ end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
 
 local s2 = Auto.CreateSection("Progres")
-s2.CreateButton({ Title = "Simpan Posisi Shop (berdiri di shop)" }, function()
-	local root = parts()
-	if root then
-		env.TFfA_Shop = root.CFrame
-		noti("Tersimpan", "Posisi shop")
+s2.CreateButton({ Title = "Setel Shop (cukup sekali)" }, function()
+	local root, plot = parts(), myPlot()
+	if not root or not plot then
+		return noti("Gagal", "Plot kamu tidak ketemu")
 	end
+	shopOffset = plot.CFrame:ToObjectSpace(root.CFrame)
+	local text = table.concat({ shopOffset:GetComponents() }, ",")
+	if writefile then pcall(writefile, SHOP_FILE, text) end
+	log("[shop offset]", text)
+	noti("Tersimpan", "Berlaku di semua server")
 end)
 s2.CreateToggle({ Title = "Auto Beli Food" }, function(v) flags.food = v end)
 s2.CreateToggle({ Title = "Instant TP (mati = tween)", Default = true }, function(v) instantTP = v end)
@@ -326,8 +379,12 @@ s4.CreateButton({ Title = "Copy Map (untuk auto posisi)" }, function()
 	local root = parts()
 	local out = { "player=" .. LP.Name .. " id=" .. LP.UserId, "posisi=" .. tostring(root and root.Position) }
 	local words = { "plot", "base", "shop", "stand", "food", "bar", "pull", "train" }
+	local mine = myPlot()
+	local plots = workspace:FindFirstChild("Plots")
 	for _, o in ipairs(workspace:GetDescendants()) do
 		if #out >= 400 then break end
+		if plots and o:IsDescendantOf(plots) and not (mine and (o == mine or o:IsDescendantOf(mine))) then continue end
+		if o:FindFirstAncestor("Animals") or o:IsA("Constraint") or o:IsA("WeldConstraint") then continue end
 		local name, hit = o.Name:lower(), false
 		for _, w in ipairs(words) do
 			if name:find(w) then hit = true end
