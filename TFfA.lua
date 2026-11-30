@@ -1,14 +1,8 @@
---[[
-    Levian Hub | Throw Food For Animals
-    Source : Levian Hub (discord.gg/Mc2YpMT2cF)
-    Referensi cara loader : github.com/ummarxfarooq/mystrix-hub
-]]
-local UI_URL = "https://levianstore.my.id/LevianUI.lua" -- ganti kalau nama/lokasi file UI beda
+local UI_URL = "https://levianstore.my.id/LevianUI.lua"
 
 local Library = loadstring(game:HttpGet(UI_URL))()
 local env = getgenv()
 
--- matikan loop lama kalau script dijalankan ulang
 env.TFfA_Run = (env.TFfA_Run or 0) + 1
 local RUN = env.TFfA_Run
 local function alive() return env.TFfA_Run == RUN end
@@ -17,7 +11,6 @@ local Remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
 local flags = { throw = false, food = false, bar = false, pet = false }
 local accuracy, throwDelay = 1, 10
 local DEFAULT_THROW = CFrame.new(0, 5.598025321960449, -45, 1, 0, 0, 0, 1, 0, 0, 0, 1)
--- posisi shop relatif terhadap plot sendiri
 local DEFAULT_SHOP = CFrame.new(28.527481079101562, 3.498013973236084, 10.444183349609375, -0.9180161356925964, -2.2027333290708384e-09, -0.39654308557510376, 1.7877624713946716e-08, 1, -4.694239308378201e-08, 0.39654308557510376, -5.0183121658164964e-08, -0.9180161356925964)
 local TARGET_ACC = 0.97
 local bestAcc, bestTime, testTime = 0, 0.96, 0.96
@@ -29,15 +22,13 @@ pcall(function()
 	local t, a = readfile(TIME_FILE):match("([%d%.]+),([%d%.]+)")
 	if t then bestTime, testTime, bestAcc = tonumber(t), tonumber(t), tonumber(a) end
 end)
-
--- cari waktu terbaik terus-menerus dan simpan hasilnya
 local function learn(used, acc)
 	if acc >= bestAcc or (used == bestTime and acc >= TARGET_ACC) then
 		bestAcc, bestTime, badCount = acc, used, 0
 		if writefile then pcall(writefile, TIME_FILE, bestTime .. "," .. bestAcc) end
 	elseif used == bestTime then
 		badCount += 1
-		if badCount >= 3 then -- ping berubah, cari ulang di sekitar waktu ini
+		if badCount >= 3 then
 			bestAcc, badCount = acc, 0
 		end
 	end
@@ -53,16 +44,14 @@ local function learn(used, acc)
 	end
 end
 
--- task.wait hanya presisi per frame, sisa waktunya ditunggu manual
 local function preciseWait(sec)
 	local finish = os.clock() + sec
 	task.wait(sec - 0.05)
 	while os.clock() < finish do end
 end
-local busy = false -- supaya lempar dan beli food tidak teleport bersamaan
-local MAX_FOOD = 38 -- jumlah food di shop
+local busy = false
+local MAX_FOOD = 38
 
----------------------------------------------------------------- log
 local logs = {}
 local function log(...)
 	local t = {}
@@ -78,7 +67,6 @@ local function noti(t, d)
 	Library.CreateNoti({ Title = t, Desc = d, ShowTime = 5 })
 end
 
----------------------------------------------------------------- remote
 local function call(name, ...)
 	local r = Remotes:FindFirstChild(name)
 	if not r then
@@ -102,7 +90,6 @@ local function show(v)
 	return "{" .. table.concat(t, ", ") .. "}"
 end
 
----------------------------------------------------------------- karakter
 local LP = game:GetService("Players").LocalPlayer
 
 local function parts()
@@ -117,7 +104,7 @@ local function snapshot()
 	return { cf = root.CFrame, speed = hum.WalkSpeed, power = hum.JumpPower, height = hum.JumpHeight }
 end
 
-local normal = snapshot() -- kondisi saat script dijalankan (jangan sedang melempar)
+local normal = snapshot()
 
 local function restore(snap)
 	local root, hum = parts()
@@ -137,8 +124,6 @@ local function restore(snap)
 	end)
 end
 
----------------------------------------------------------------- lempar
--- posisi lempar sama di semua server, jadi disimpan ke file
 local THROW_FILE = "TFfA_throwpos.txt"
 pcall(function()
 	if env.TFfA_Throw or not (isfile and isfile(THROW_FILE)) then return end
@@ -158,7 +143,7 @@ local function throwOnce()
 		log("[Throw_Start gagal]", show(start))
 		local reason = type(start) == "table" and start.Reason
 		if reason == "Busy" then
-			call("Throw_Revealed") -- coba tutup sesi lempar yang masih menggantung
+			call("Throw_Revealed")
 		end
 		task.wait((reason == "Busy" or reason == "Cooldown") and 10 or 3)
 		return
@@ -202,7 +187,6 @@ local function myPlot()
 	end
 end
 
--- posisi shop disimpan RELATIF terhadap plot, jadi berlaku di plot mana pun
 local SHOP_FILE = "TFfA_shopoffset.txt"
 local shopOffset
 pcall(function()
@@ -217,10 +201,9 @@ local function shopCF()
 	if plot and shopOffset then return plot.CFrame * shopOffset end
 end
 
--- harga per nomor food (id 2-7 dari panduan), tier di atasnya belum diketahui
 local PRICE = { [2] = 30, [3] = 150, [4] = 4000, [5] = 20000, [6] = 200000, [7] = 1000000 }
 local SUFFIX = { k = 1e3, m = 1e6, b = 1e9, t = 1e12 }
-local TWEEN_SPEED = 40 -- stud per detik
+local TWEEN_SPEED = 40
 local instantTP = true
 local owned, lastTry = nil, 0
 
@@ -238,7 +221,6 @@ local function getMoney()
 	end
 end
 
--- Shop_Equip bisa dari mana saja, dipakai untuk mencari food tertinggi yang dimiliki
 local function findOwned()
 	local best = 1
 	for id = 2, MAX_FOOD do
@@ -255,7 +237,7 @@ local function tweenTo(cf)
 	if not root then return end
 	if instantTP then
 		root.CFrame = cf
-		task.wait(0.3) -- beri waktu server membaca posisi baru
+		task.wait(0.3)
 		return
 	end
 	local time = math.max((root.Position - cf.Position).Magnitude / TWEEN_SPEED, 0.2)
@@ -278,9 +260,9 @@ local function buyFood()
 
 	local money, price = getMoney(), PRICE[nextId]
 	if money and price then
-		if money < price then return end -- uang belum cukup, tidak usah ke shop
+		if money < price then return end
 	elseif os.clock() - lastTry < 120 then
-		return -- uang/harga tidak terbaca: coba tiap 2 menit saja
+		return
 	end
 	lastTry = os.clock()
 
@@ -303,9 +285,9 @@ local function buyFood()
 			task.wait(0.4)
 		end
 	end)
-	tweenTo(back) -- tetap kembali walaupun pembelian error
+	tweenTo(back)
 	local r2 = parts()
-	if r2 then r2.Anchored = false end -- jangan ubah speed/kamera di sini
+	if r2 then r2.Anchored = false end
 	busy = false
 	if not ok then log("[error food]", err) end
 end
@@ -348,13 +330,12 @@ local function upgradeBar()
 	end
 	if type(res) == "table" and not res.Ok then
 		log("[bar]", show(res))
-		task.wait(55) -- uang kurang dsb: jangan bolak-balik terus
+		task.wait(55)
 	end
 end
 loop("bar", function() return 5 end, upgradeBar)
 loop("pet", function() return 15 end, function() call("Plot_EquipBest") end)
 
----------------------------------------------------------------- UI
 local Main = Library.CreateMain({ Title = "Levian Hub", Desc = " | Throw Food" })
 local Auto = Main.CreatePage({ Title = "Auto" })
 
@@ -367,11 +348,11 @@ s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v)
 	local id = offId
 	noti("Auto throw mati", "Menunggu lemparan terakhir selesai")
 	while busy do task.wait(0.2) end
-	if id ~= offId or not alive() then return end -- dinyalakan lagi
+	if id ~= offId or not alive() then return end
 	call("Throw_Revealed")
 	local _, hum = parts()
 	if respawnOff and hum then
-		hum.Health = 0 -- respawn: cara paling pasti melepas meter dan karakter
+		hum.Health = 0
 	else
 		local cf = shopCF()
 		local root = parts()
@@ -402,7 +383,6 @@ s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
 end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
 
----------------------------------------------------------------- bonus 2x saat rep
 local tap2x = false
 local function pressBonus(btn)
 	if firesignal then
@@ -459,7 +439,6 @@ s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end
 env.TFfA_Throw = env.TFfA_Throw or DEFAULT_THROW
 shopOffset = shopOffset or DEFAULT_SHOP
 
----------------------------------------------------------------- tab log
 local function copyText(text)
 	if writefile then pcall(writefile, "TFfA_log.txt", text) end
 	local clip = setclipboard or toclipboard
@@ -506,7 +485,6 @@ s4.CreateButton({ Title = "Copy Map (untuk auto posisi)" }, function()
 				attrs[#attrs + 1] = "value=" .. tostring(o.Value)
 			end
 		end
-		-- lewati part kecil di dalam model supaya log tidak penuh
 		if hit and not (o:IsA("BasePart") and #attrs == 0 and o.Parent:IsA("Model")) then
 			local pos = ""
 			if o:IsA("Model") then
