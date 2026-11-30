@@ -64,17 +64,48 @@ end
 ---------------------------------------------------------------- perekam remote
 local recording = nil -- { key, words, list }
 
-if not env.TFfA_Hooked and hookmetamethod and getnamecallmethod then
-	env.TFfA_Hooked = true
+local function capture(remote, method, ...)
+	local rec = env.TFfA_Rec2
+	if not rec or typeof(remote) ~= "Instance" then return end
+	local ok, path = pcall(game.GetFullName, remote)
+	if ok and not path:find("Analytics") then -- Ping analytics bukan aksi game
+		table.insert(rec, { remote = remote, method = method, args = table.pack(...) })
+	end
+end
+
+if not env.TFfA_Hooked2 and hookmetamethod and getnamecallmethod then
+	env.TFfA_Hooked2 = true
 	local old
 	old = hookmetamethod(game, "__namecall", function(self, ...)
 		local method = getnamecallmethod()
-		local rec = env.TFfA_Recording
-		if rec and not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
-			table.insert(rec, { remote = self, method = method, args = table.pack(...) })
+		if env.TFfA_Rec2 and not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
+			local args = table.pack(...)
+			task.defer(capture, self, method, table.unpack(args, 1, args.n))
+			if setnamecallmethod then setnamecallmethod(method) end
 		end
 		return old(self, ...)
 	end)
+	-- tangkap juga pemanggilan gaya remote.FireServer(remote, ...)
+	if hookfunction then
+		for class, method in pairs({ RemoteEvent = "FireServer", UnreliableRemoteEvent = "FireServer", RemoteFunction = "InvokeServer" }) do
+			pcall(function()
+				local sample = Instance.new(class)
+				local oldFn
+				oldFn = hookfunction(sample[method], function(self, ...)
+					if env.TFfA_Rec2 and not checkcaller() then
+						task.defer(capture, self, method, ...)
+					end
+					return oldFn(self, ...)
+				end)
+				sample:Destroy()
+			end)
+		end
+	end
+end
+
+-- buang rekaman lama yang salah (Analytics)
+for k, c in pairs(Saved) do
+	if c.remote:GetFullName():find("Analytics") then Saved[k] = nil end
 end
 
 local function describe(c)
@@ -86,16 +117,16 @@ local function describe(c)
 end
 
 local function record(key, words)
-	if not env.TFfA_Hooked then
+	if not env.TFfA_Hooked2 then
 		return noti("Tidak didukung", "Executor tidak punya hookmetamethod")
 	end
 	if recording then return noti("Tunggu", "Masih merekam") end
 	recording = key
-	env.TFfA_Recording = {}
-	noti("Merekam 8 detik", "Lakukan aksinya MANUAL 1x sekarang")
-	task.delay(8, function()
-		local list = env.TFfA_Recording or {}
-		env.TFfA_Recording = nil
+	env.TFfA_Rec2 = {}
+	noti("Merekam 12 detik", "Lakukan aksinya MANUAL 1x sekarang")
+	task.delay(12, function()
+		local list = env.TFfA_Rec2 or {}
+		env.TFfA_Rec2 = nil
 		recording = nil
 		local pick
 		for _, c in ipairs(list) do
@@ -238,6 +269,7 @@ s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end
 
 local s3 = Rec.CreateSection("Rekam dulu (1x per server)")
 s3.CreateLabel("Tekan tombol, lalu lakukan manual")
+s3.CreateButton({ Title = "Rekam: Lempar" }, function() record("throw", { "throw", "launch", "meter" }) end)
 s3.CreateButton({ Title = "Rekam: Beli Food" }, function() record("food", { "food", "buy", "purchase" }) end)
 s3.CreateButton({ Title = "Rekam: Upgrade Bar" }, function() record("bar", { "bar", "upgrade", "pull" }) end)
 s3.CreateButton({ Title = "Rekam: Equip Best Pet" }, function() record("pet", { "best", "equip", "place" }) end)
