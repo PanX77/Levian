@@ -59,7 +59,6 @@ local function preciseWait(sec)
 	task.wait(sec - 0.05)
 	while os.clock() < finish do end
 end
-local quickBack = true
 local busy = false -- supaya lempar dan beli food tidak teleport bersamaan
 local MAX_FOOD = 38 -- jumlah food di shop
 
@@ -148,17 +147,13 @@ pcall(function()
 	if #n == 12 then env.TFfA_Throw = CFrame.new(table.unpack(n)) end
 end)
 
-local function throwOnce(before)
+local function throwOnce()
 	local root = parts()
-	if env.TFfA_Throw and root then
+	if env.TFfA_Throw and root and (root.Position - env.TFfA_Throw.Position).Magnitude > 8 then
 		root.CFrame = env.TFfA_Throw
-		task.wait(quickBack and 0.25 or 0.5)
+		task.wait(0.5)
 	end
 	local ok, start = call("Throw_Start")
-	if quickBack and before then
-		-- keluar dari area supaya meter bawaan game tidak mengunci karakter
-		task.defer(restore, before)
-	end
 	if not ok or type(start) ~= "table" or not start.Ok then
 		log("[Throw_Start gagal]", show(start))
 		local reason = type(start) == "table" and start.Reason
@@ -192,10 +187,7 @@ local function doThrow()
 		return
 	end
 	busy = true
-	local before = snapshot()
-	local ok, err = pcall(throwOnce, before)
-	task.wait(0.5)
-	restore(before)
+	local ok, err = pcall(throwOnce)
 	busy = false
 	if not ok then log("[error lempar]", err) end
 end
@@ -367,8 +359,27 @@ local Main = Library.CreateMain({ Title = "Levian Hub", Desc = " | Throw Food" }
 local Auto = Main.CreatePage({ Title = "Auto" })
 
 local s1 = Auto.CreateSection("Lempar (tanpa tap)")
-s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v) flags.throw = v end)
-s1.CreateToggle({ Title = "Langsung kembali dari area", Default = true }, function(v) quickBack = v end)
+local respawnOff, offId = true, 0
+s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v)
+	flags.throw = v
+	offId += 1
+	if v then return end
+	local id = offId
+	noti("Auto throw mati", "Menunggu lemparan terakhir selesai")
+	while busy do task.wait(0.2) end
+	if id ~= offId or not alive() then return end -- dinyalakan lagi
+	call("Throw_Revealed")
+	local _, hum = parts()
+	if respawnOff and hum then
+		hum.Health = 0 -- respawn: cara paling pasti melepas meter dan karakter
+	else
+		local cf = shopCF()
+		local root = parts()
+		if cf and root then root.CFrame = cf end
+		restore()
+	end
+end)
+s1.CreateToggle({ Title = "Respawn saat dimatikan", Default = true }, function(v) respawnOff = v end)
 s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 5, Max = 30, Default = 10 }, function(v) throwDelay = v end)
 
 s1.CreateButton({ Title = "Simpan Posisi Lempar (berdiri di area)" }, function()
@@ -391,6 +402,43 @@ s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
 end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
 
+---------------------------------------------------------------- bonus 2x saat rep
+local tap2x = false
+local function pressBonus(btn)
+	if firesignal then
+		firesignal(btn.MouseButton1Down)
+		firesignal(btn.MouseButton1Click)
+		firesignal(btn.Activated)
+		firesignal(btn.MouseButton1Up)
+	else
+		local vim = game:GetService("VirtualInputManager")
+		local inset = game:GetService("GuiService"):GetGuiInset()
+		local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2 + inset
+		vim:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 0)
+		task.wait(0.05)
+		vim:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 0)
+	end
+end
+
+task.spawn(function()
+	while alive() do
+		if tap2x then
+			local gui = LP.PlayerGui:FindFirstChild("TrainingSequence")
+			local layer = gui and gui:FindFirstChild("TapBonusLayer")
+			local btn = layer and layer:FindFirstChild("TapBonus")
+			if btn and btn.Visible and layer.Visible ~= false then
+				local ok, err = pcall(pressBonus, btn)
+				log("[2x]", ok and "ditekan" or err)
+				task.wait(0.5)
+			end
+		end
+		task.wait(0.1)
+	end
+end)
+
+local s6 = Auto.CreateSection("Rep (mulai rep manual)")
+s6.CreateToggle({ Title = "Auto Tekan Bonus 2x" }, function(v) tap2x = v end)
+
 local s2 = Auto.CreateSection("Progres")
 s2.CreateButton({ Title = "Setel Shop (cukup sekali)" }, function()
 	local root, plot = parts(), myPlot()
@@ -410,27 +458,6 @@ s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end
 
 env.TFfA_Throw = env.TFfA_Throw or DEFAULT_THROW
 shopOffset = shopOffset or DEFAULT_SHOP
-
----------------------------------------------------------------- sembunyikan meter bawaan
--- game memunculkan meter sendiri saat karakter ada di area lempar
-task.spawn(function()
-	local hidden
-	while alive() do
-		local gui = LP.PlayerGui:FindFirstChild("ThrowSequence")
-		local meter = gui and gui:FindFirstChild("Meter")
-		if flags.throw then
-			if meter and meter.Visible then
-				meter.Visible = false
-				hidden = meter
-			end
-		elseif hidden then
-			hidden.Visible = true
-			hidden = nil
-		end
-		task.wait()
-	end
-	if hidden then hidden.Visible = true end
-end)
 
 ---------------------------------------------------------------- tab log
 local function copyText(text)
@@ -497,41 +524,6 @@ s4.CreateButton({ Title = "Copy Posisi (untuk ditanam)" }, function()
 		return cf and ("CFrame.new(" .. table.concat({ cf:GetComponents() }, ", ") .. ")") or "belum disetel"
 	end
 	copyText("DEFAULT_THROW = " .. fmt(env.TFfA_Throw) .. "\nDEFAULT_SHOP = " .. fmt(shopOffset))
-end)
-s4.CreateButton({ Title = "Rekam Rep (20 detik)" }, function()
-	if not (hookmetamethod and getnamecallmethod) then
-		return noti("Tidak didukung", "Executor tidak punya hookmetamethod")
-	end
-	if env.TFfA_Rec3 then return end
-	if not env.TFfA_Hooked3 then
-		env.TFfA_Hooked3 = true
-		local old
-		old = hookmetamethod(game, "__namecall", function(self, ...)
-			local method = getnamecallmethod()
-			local rec = env.TFfA_Rec3
-			if rec and not checkcaller() and (method == "FireServer" or method == "InvokeServer") then
-				rec[#rec + 1] = { self, method, table.pack(...) }
-				if setnamecallmethod then setnamecallmethod(method) end
-			end
-			return old(self, ...)
-		end)
-	end
-	env.TFfA_Rec3 = {}
-	noti("Merekam 20 detik", "Mulai rep, tekan 2x, lalu STOP")
-	task.delay(20, function()
-		local count = {}
-		for _, c in ipairs(env.TFfA_Rec3 or {}) do
-			local path = c[1]:GetFullName()
-			count[path] = (count[path] or 0) + 1
-			if not path:find("Analytics") and count[path] <= 3 then
-				local a = {}
-				for i = 1, c[3].n do a[i] = typeof(c[3][i]) .. ":" .. show(c[3][i]) end
-				log("[rep]", path, c[2], table.concat(a, ", "))
-			end
-		end
-		env.TFfA_Rec3 = nil
-		noti("Rekam selesai", "Tekan Copy Log")
-	end)
 end)
 s4.CreateButton({ Title = "Copy Tombol di Layar (saat ada 2x)" }, function()
 	local out = {}
