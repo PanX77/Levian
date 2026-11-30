@@ -16,8 +16,9 @@ local function alive() return env.TFfA_Run == RUN end
 local Remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
 local flags = { throw = false, food = false, bar = false, pet = false }
 local accuracy, throwDelay = 1, 10
-local DEFAULT_THROW = nil -- contoh: CFrame.new(x, y, z, ...)
-local DEFAULT_SHOP = nil -- posisi shop relatif terhadap plot
+local DEFAULT_THROW = CFrame.new(0, 5.598025321960449, -45, 1, 0, 0, 0, 1, 0, 0, 0, 1)
+-- posisi shop relatif terhadap plot sendiri
+local DEFAULT_SHOP = CFrame.new(28.527481079101562, 3.498013973236084, 10.444183349609375, -0.9180161356925964, -2.2027333290708384e-09, -0.39654308557510376, 1.7877624713946716e-08, 1, -4.694239308378201e-08, 0.39654308557510376, -5.0183121658164964e-08, -0.9180161356925964)
 local TARGET_ACC = 0.97
 local bestAcc, bestTime, testTime = 0, 0.94, 0.94
 local fineStep, badCount = 0, 0
