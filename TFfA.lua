@@ -15,8 +15,49 @@ local function alive() return env.TFfA_Run == RUN end
 
 local Remotes = game:GetService("ReplicatedStorage"):WaitForChild("Remotes")
 local flags = { throw = false, food = false, bar = false, pet = false }
-local accuracy, throwDelay, meterTime = 1, 10, 1.5
-local calibrate, bestAcc, bestTime, testTime = true, 0, 1.5, 0.8
+local accuracy, throwDelay = 1, 10
+local DEFAULT_THROW = nil -- contoh: CFrame.new(x, y, z, ...)
+local DEFAULT_SHOP = nil -- posisi shop relatif terhadap plot
+local TARGET_ACC = 0.97
+local bestAcc, bestTime, testTime = 0, 0.94, 0.94
+local fineStep, badCount = 0, 0
+local FINE = { 0.02, -0.02, 0.04, -0.04, 0.06, -0.06, 0.01, -0.01, 0.03, -0.03 }
+local TIME_FILE = "TFfA_timing.txt"
+pcall(function()
+	if not (isfile and isfile(TIME_FILE)) then return end
+	local t, a = readfile(TIME_FILE):match("([%d%.]+),([%d%.]+)")
+	if t then bestTime, testTime, bestAcc = tonumber(t), tonumber(t), tonumber(a) end
+end)
+
+-- cari waktu terbaik terus-menerus dan simpan hasilnya
+local function learn(used, acc)
+	if acc >= bestAcc or (used == bestTime and acc >= TARGET_ACC) then
+		bestAcc, bestTime, badCount = acc, used, 0
+		if writefile then pcall(writefile, TIME_FILE, bestTime .. "," .. bestAcc) end
+	elseif used == bestTime then
+		badCount += 1
+		if badCount >= 3 then -- ping berubah, cari ulang di sekitar waktu ini
+			bestAcc, badCount = acc, 0
+		end
+	end
+	if bestAcc >= TARGET_ACC then
+		testTime = bestTime
+		return
+	end
+	fineStep += 1
+	if bestAcc >= 0.75 then
+		testTime = bestTime + FINE[(fineStep - 1) % #FINE + 1]
+	else
+		testTime = 0.8 + (fineStep % 15) * 0.1
+	end
+end
+
+-- task.wait hanya presisi per frame, sisa waktunya ditunggu manual
+local function preciseWait(sec)
+	local finish = os.clock() + sec
+	task.wait(sec - 0.05)
+	while os.clock() < finish do end
+end
 local busy = false -- supaya lempar dan beli food tidak teleport bersamaan
 local MAX_FOOD = 38 -- jumlah food di shop
 
@@ -121,9 +162,9 @@ local function throwOnce()
 		task.wait((reason == "Busy" or reason == "Cooldown") and 10 or 3)
 		return
 	end
-	local used = calibrate and testTime or meterTime
+	local used = testTime
 	call("Throw_MeterStarted")
-	task.wait(used)
+	preciseWait(used)
 	local _, res = call("Throw_Resolve", accuracy)
 	if type(res) ~= "table" or not res.Ok then
 		log("[Throw_Resolve gagal]", show(res))
@@ -134,18 +175,16 @@ local function throwOnce()
 	task.wait((tonumber(res.FlightTime) or 2) + 1.5)
 	call("Throw_Revealed")
 
-	if calibrate then
-		if acc > bestAcc then bestAcc, bestTime = acc, used end
-		testTime += 0.1
-		if bestAcc >= 0.98 or testTime > 3 then
-			calibrate, meterTime = false, bestTime
-			noti("Kalibrasi selesai", string.format("tunggu %.2f dtk, akurasi %.2f", bestTime, bestAcc))
-		end
-	end
+	learn(used, acc)
 end
 
 local function doThrow()
 	if busy then return end
+	if not env.TFfA_Throw then
+		noti("Posisi lempar belum ada", "Tekan Simpan Posisi Lempar")
+		task.wait(10)
+		return
+	end
 	busy = true
 	local before = snapshot()
 	local ok, err = pcall(throwOnce)
@@ -323,7 +362,6 @@ local Auto = Main.CreatePage({ Title = "Auto" })
 
 local s1 = Auto.CreateSection("Lempar (tanpa tap)")
 s1.CreateToggle({ Title = "Auto Perfect Throw" }, function(v) flags.throw = v end)
-s1.CreateSlider({ Title = "Akurasi (%)", Min = 80, Max = 100, Default = 100 }, function(v) accuracy = v / 100 end)
 s1.CreateSlider({ Title = "Jeda antar lempar (detik)", Min = 5, Max = 30, Default = 10 }, function(v) throwDelay = v end)
 
 s1.CreateButton({ Title = "Simpan Posisi Lempar (berdiri di area)" }, function()
@@ -341,43 +379,10 @@ s1.CreateButton({ Title = "Reset Karakter (respawn)" }, function()
 	if hum then hum.Health = 0 end
 end)
 s1.CreateButton({ Title = "Ulang Kalibrasi Perfect" }, function()
-	calibrate, bestAcc, testTime = true, 0, 0.8
+	bestAcc, bestTime, testTime, fineStep, badCount = 0, 0.94, 0.94, 0, 0
 	noti("Kalibrasi", "Diulang")
 end)
 s1.CreateButton({ Title = "Lepas Karakter (kalau stuck)" }, function() restore() end)
-
----------------------------------------------------------------- perfect lewat modul game
--- ThrowMeter punya field TestAutoTap: meter "tap sendiri", animasi tetap jalan
-local autoTapOn, autoTapValue = false, 0.6
-local meterModule
-
-local function applyAutoTap()
-	if not meterModule then
-		local m = game:GetService("ReplicatedStorage"):FindFirstChild("ThrowMeter", true)
-			or LP.PlayerScripts:FindFirstChild("ThrowMeter", true)
-		if not m then return noti("Gagal", "Modul ThrowMeter tidak ketemu") end
-		local ok, res = pcall(require, m)
-		if not ok or type(res) ~= "table" then return noti("Gagal", "require ThrowMeter: " .. tostring(res)) end
-		meterModule = res
-		meterModule.LevianOld = meterModule.LevianOld or { value = meterModule.TestAutoTap }
-	end
-	if autoTapOn then
-		meterModule.TestAutoTap = autoTapValue
-	else
-		meterModule.TestAutoTap = meterModule.LevianOld.value
-	end
-	log("[autotap]", autoTapOn, autoTapValue)
-end
-
-local s5 = Auto.CreateSection("Perfect dengan animasi (lempar manual)")
-s5.CreateToggle({ Title = "Auto Tap Meter" }, function(v)
-	autoTapOn = v
-	applyAutoTap()
-end)
-s5.CreateSlider({ Title = "Nilai tap (cari yang +20)", Min = 0, Max = 100, Default = 60 }, function(v)
-	autoTapValue = v / 100
-	if autoTapOn then applyAutoTap() end
-end)
 
 local s2 = Auto.CreateSection("Progres")
 s2.CreateButton({ Title = "Setel Shop (cukup sekali)" }, function()
@@ -395,6 +400,9 @@ s2.CreateToggle({ Title = "Auto Beli Food" }, function(v) flags.food = v end)
 s2.CreateToggle({ Title = "Instant TP (mati = tween)", Default = true }, function(v) instantTP = v end)
 s2.CreateToggle({ Title = "Auto Upgrade Bar" }, function(v) flags.bar = v end)
 s2.CreateToggle({ Title = "Auto Equip Best Pet" }, function(v) flags.pet = v end)
+
+env.TFfA_Throw = env.TFfA_Throw or DEFAULT_THROW
+shopOffset = shopOffset or DEFAULT_SHOP
 
 ---------------------------------------------------------------- tab log
 local function copyText(text)
@@ -455,5 +463,11 @@ s4.CreateButton({ Title = "Copy Map (untuk auto posisi)" }, function()
 		end
 	end
 	copyText(table.concat(out, "\n"))
+end)
+s4.CreateButton({ Title = "Copy Posisi (untuk ditanam)" }, function()
+	local function fmt(cf)
+		return cf and ("CFrame.new(" .. table.concat({ cf:GetComponents() }, ", ") .. ")") or "belum disetel"
+	end
+	copyText("DEFAULT_THROW = " .. fmt(env.TFfA_Throw) .. "\nDEFAULT_SHOP = " .. fmt(shopOffset))
 end)
 noti("Levian Hub", "Siap")
