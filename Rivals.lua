@@ -1,12 +1,3 @@
---[[
-    Levian Hub | Rivals
-    Source  : zerohub.cc (https://zerohub.cc/rivals.lua) - zerohub.cc Rivals v4.4.2
-    Notes   : Used & modified with the original developer's permission (source credited here).
-              Only the UI layer was changed (Rayfield -> LevianUI); the logic is kept as-is.
-              Combat-automation modules (aimbot, silent aim, ragebot, triggerbot, hitbox expander,
-              no recoil, auto parry, spinbot) are NOT included in this port.
-]]
-
 if game.GameId ~= 6035872082 then
     return
 end
@@ -582,8 +573,8 @@ local function createTab(props)
 end
 
 local Tabs = {
-    Dashboard = createTab({ Title = "Dashboard" }),
-    Visuals = createTab({ Title = "Visuals & ESP" }),
+    Dashboard = createTab({ Title = "about Us" }),
+    Visuals = createTab({ Title = "ESP" }),
     World = createTab({ Title = "World & View" }),
     Movement = createTab({ Title = "Movement" }),
     Skins = createTab({ Title = "Cosmetics" }),
