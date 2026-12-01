@@ -189,7 +189,7 @@ local function universalHttpGet(url)
 end
 
 local function loadRayfield()
-    local cacheFile = "Levian/rayfield_gen2.lua"
+    local cacheFile = "Levian Hub/rayfield_gen2.lua"
     if type(isfile) == "function" and type(readfile) == "function" then
         local okExists, exists = pcall(isfile, cacheFile)
         if okExists and exists then
@@ -1229,8 +1229,8 @@ Tabs.Dashboard:Button({
 })
 
 registerToggle(Tabs.Dashboard, "MobileQuickBar", {
-    Title = "Floating Mobile Quick-Bar",
-    Desc = "Draggable pill bar: Menu & ESP",
+    Title = "Floating Bar",
+    Desc = "",
     Value = IsMobile,
     Callback = function(state)
         MobileBar.Visible = state
@@ -1240,7 +1240,7 @@ registerToggle(Tabs.Dashboard, "MobileQuickBar", {
 Tabs.Dashboard:Section({ Title = "Server & Match Status" })
 
 local StatsCard = Tabs.Dashboard:Paragraph({
-    Desc = string.format("Players: %d/%d  |  GameId: %d", #Players:GetPlayers(), Players.MaxPlayers, game.GameId)
+    Desc = string.format("Players: %d/%d  |  UniverseId: %d", #Players:GetPlayers(), Players.MaxPlayers, game.GameId)
 })
 
 Tabs.Dashboard:Button({
@@ -1248,7 +1248,7 @@ Tabs.Dashboard:Button({
     Callback = function()
         local fps = math.floor(Workspace:GetRealPhysicsFPS())
         local players = #Players:GetPlayers()
-        StatsCard:SetDesc(string.format("Players: %d/%d  |  FPS: %d", players, Players.MaxPlayers, fps))
+        StatsCard:SetDesc(string.format("Players: %d/%d  |  FPS: %d  |  UniverseId: %d", players, Players.MaxPlayers, fps))
     end
 })
 
@@ -1306,7 +1306,7 @@ end
 
 registerToggle(Tabs.Combat, "Aimbot", {
     Title = "Enable Aimbot",
-    Desc = "Locks onto opponents inside FOV with zero camera shake",
+    Desc = "",
     Value = false,
     Callback = function(state)
         if not state then
@@ -1316,14 +1316,14 @@ registerToggle(Tabs.Combat, "Aimbot", {
 })
 
 registerToggle(Tabs.Combat, "AimbotAlwaysOn", {
-    Title = "Always On (No Key Required)",
-    Desc = "Tracks opponents automatically without holding the activation key",
+    Title = "Always On",
+    Desc = "Tracks opponents automatically",
     Value = IsMobile,
 })
 
 registerToggle(Tabs.Combat, "StickyAim", {
     Title = "Sticky Opponent Lock",
-    Desc = "Stays locked on the same opponent until they die or leave FOV",
+    Desc = "",
     Value = true,
 })
 
@@ -1359,7 +1359,7 @@ registerDropdown(Tabs.Combat, "AimbotPart", {
 })
 
 registerSlider(Tabs.Combat, "AimbotSmoothness", {
-    Title = "Aimbot Smoothness (0 = Fixed Instant Lock)",
+    Title = "Aimbot Smoothness",
     Desc = "0 = Fixed lock on target (no shake), 0.50 = Smooth legit assist",
     Step = 0.05,
     Value = { Min = 0.0, Max = 0.90, Default = 0.0 },
@@ -1367,7 +1367,7 @@ registerSlider(Tabs.Combat, "AimbotSmoothness", {
 
 registerToggle(Tabs.Combat, "AimPrediction", {
     Title = "Velocity Prediction",
-    Desc = "Leads moving opponents based on their smoothed root velocity",
+    Desc = "",
     Value = false,
 })
 
@@ -1408,19 +1408,19 @@ Tabs.Combat:Section({ Title = "Target Checks & Max-Speed Triggerbot" })
 
 registerToggle(Tabs.Combat, "WallCheck", {
     Title = "Smart Wall / Visibility Check",
-    Desc = "Penetrates glass/accessories and checks multi-point visibility",
+    Desc = "",
     Value = true,
 })
 
 registerToggle(Tabs.Combat, "SmartHitboxFallback", {
     Title = "Auto-Fallback to Visible Body Part",
-    Desc = "If opponent Head is behind cover, aims at their visible Chest/Torso",
+    Desc = "Opponent Head is behind cover, aims at Chest/Torso",
     Value = true,
 })
 
 registerToggle(Tabs.Combat, "Triggerbot", {
     Title = "Max-Speed Triggerbot",
-    Desc = "Fires on the exact frame your crosshair touches an opponent at maximum weapon RPM",
+    Desc = "",
     Value = false,
     Callback = function(state)
         if not state then
@@ -1430,7 +1430,7 @@ registerToggle(Tabs.Combat, "Triggerbot", {
 })
 
 registerSlider(Tabs.Combat, "TriggerDelay", {
-    Title = "Triggerbot Delay (0 = Instant Max RPM)",
+    Title = "Triggerbot Delay (0 = Instant)",
     Desc = "0 = Fires as fast as the weapon allows",
     Step = 0.005,
     Value = { Min = 0.0, Max = 0.30, Default = 0.0 },
@@ -1440,13 +1440,13 @@ Tabs.SilentAim:Section({ Title = "Full-Auto Silent Aim & Ragebot" })
 
 registerToggle(Tabs.SilentAim, "SilentAim", {
     Title = "Enable Silent Aim",
-    Desc = "Redirects single & full-auto shots toward opponent hitboxes",
+    Desc = "",
     Value = false,
 })
 
 registerToggle(Tabs.SilentAim, "Ragebot", {
     Title = "Auto-Shoot Ragebot",
-    Desc = "Automatically locks and fires at visible opponents inside FOV at max weapon speed",
+    Desc = "Automatically locks and fires opponents",
     Value = false,
     Callback = function(state)
         if not state then
@@ -1477,7 +1477,7 @@ registerSlider(Tabs.SilentAim, "SilentHeadshotChance", {
 
 registerToggle(Tabs.SilentAim, "Wallbang", {
     Title = "Ignore Wall Check",
-    Desc = "Allows silent aim to target opponents behind thin cover",
+    Desc = "aim to target behind thin cover",
     Value = false,
 })
 
@@ -1531,7 +1531,7 @@ end
 
 registerToggle(Tabs.SilentAim, "HitboxExpander", {
     Title = "Hitbox Expander",
-    Desc = "Enlarges opponent root hitboxes so shots register easily",
+    Desc = "",
     Value = false,
     Callback = function()
         safeRun("HitboxUpdate", updateEnemyHitboxes)
@@ -1572,7 +1572,7 @@ registerToggle(Tabs.SilentAim, "NoRecoil", {
 
 registerToggle(Tabs.SilentAim, "AutoParry", {
     Title = "Auto Katana Parry",
-    Desc = "Automatically deflects incoming shots when holding Katana",
+    Desc = "",
     Value = false,
 })
 
@@ -1868,7 +1868,7 @@ registerToggle(Tabs.World, "Hitmarker2D", {
 
 registerToggle(Tabs.World, "HitSound", {
     Title = "Enable Custom Hit Sound",
-    Desc = "Plays custom hitmarker audio when shooting enemies",
+    Desc = "Plays custom hitmarker audio when shooting",
     Value = false,
 })
 
@@ -2036,7 +2036,7 @@ registerToggle(Tabs.Movement, "Noclip", {
 
 registerToggle(Tabs.Movement, "Spinbot", {
     Title = "Spinbot / Anti-Aim",
-    Desc = "Rapidly rotates your character root to throw off enemy aim",
+    Desc = "",
     Value = false,
     Callback = function(state)
         local hum = getHum()
