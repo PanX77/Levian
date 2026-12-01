@@ -12,9 +12,9 @@ local games = {
 	[79787558257549] = "fs.lua", -- final swarm
 	[72858262610964] = "tapsim.lua", -- Tap Simulator reborn
 	[7871169780] = "minesweeper.lua", -- bLockerman's Minesweeper
-	[17625359962] = "Rivals.lua", -- Rivals
-	[18126510175] = "Rivals.lua", -- Rivals (mobile)
-	[117398147513099] = "Rivals.lua", -- Rivals (Match)
+	[0] = "Rivals.lua", -- Rivals 17625359962
+	[0] = "Rivals.lua", -- Rivals (mobile) 18126510175
+	[0] = "Rivals.lua", -- Rivals (Match) 117398147513099
 	[120219252362013] = "TFfA.lua", -- Trow food for animals
 }
 
