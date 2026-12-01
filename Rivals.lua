@@ -29,7 +29,7 @@ end
 local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
 local zerohub = {
-    Version = "4.4.2",
+    Version = "1.0.1",
     Title = "Levian Hub",
     ConfigFolder = "Levian Hub/rivals_configs",
     Connections = {},
@@ -47,7 +47,7 @@ local zerohub = {
         VMOffsetX = 0,
         VMOffsetY = 0,
         VMOffsetZ = 0,
-        ESPColorName = "Mint Green",
+        ESPColorName = "Green",
         TimeOfDay = 12,
         SpeedBoost = 1.4,
         JumpBoost = 60,
@@ -471,12 +471,12 @@ local WRAP_PRESETS = {
 }
 
 local ESP_COLOR_MAP = {
-    ["Mint Green"] = Color3.fromRGB(0, 255, 170),
-    ["Crimson Red"] = Color3.fromRGB(255, 65, 85),
-    ["Electric Blue"] = Color3.fromRGB(50, 170, 255),
-    ["Neon Purple"] = Color3.fromRGB(185, 75, 255),
-    ["Pure White"] = Color3.fromRGB(255, 255, 255),
-    ["Golden Yellow"] = Color3.fromRGB(255, 215, 50),
+    ["Green"] = Color3.fromRGB(0, 255, 170),
+    ["Red"] = Color3.fromRGB(255, 65, 85),
+    ["Blue"] = Color3.fromRGB(50, 170, 255),
+    ["Purple"] = Color3.fromRGB(185, 75, 255),
+    ["White"] = Color3.fromRGB(255, 255, 255),
+    ["Yellow"] = Color3.fromRGB(255, 215, 50),
 }
 
 ----------------------------------------------------------------------
@@ -912,8 +912,8 @@ local function refreshAll3DESP()
 end
 
 registerToggle(Tabs.Visuals, "Chams", {
-    Title = "Player Box ESP (Chams)",
-    Desc = "Highlights opponent models through walls",
+    Title = "Player ESP",
+    Desc = "",
     Value = false,
     Callback = function()
         safeRun("ChamsToggle", refreshAll3DESP)
@@ -921,20 +921,20 @@ registerToggle(Tabs.Visuals, "Chams", {
 })
 
 registerToggle(Tabs.Visuals, "Box2D", {
-    Title = "2D Box ESP",
+    Title = "Box ESP",
     Desc = "Draws 2D bounding boxes around opponents",
     Value = false,
 })
 
 registerToggle(Tabs.Visuals, "HealthBarESP", {
-    Title = "Dynamic Side Health Bar",
-    Desc = "Vertical health bar next to each 2D box",
+    Title = "ESP Health Bar",
+    Desc = "",
     Value = false,
 })
 
 registerToggle(Tabs.Visuals, "Tracers", {
-    Title = "Tracers / Snaplines",
-    Desc = "Lines from the bottom of your screen to opponents",
+    Title = "Tracers",
+    Desc = "",
     Value = false,
 })
 
@@ -945,8 +945,8 @@ registerToggle(Tabs.Visuals, "OOFArrows", {
 })
 
 registerToggle(Tabs.Visuals, "DistanceESP", {
-    Title = "Overhead Name, HP & Weapon Tag",
-    Desc = "Name, health, distance and weapon above opponents",
+    Title = "ESP Name, HP & Weapon Tag",
+    Desc = "Name, health, distance and weapon",
     Value = false,
     Callback = function()
         safeRun("DistESPToggle", refreshAll3DESP)
@@ -955,14 +955,14 @@ registerToggle(Tabs.Visuals, "DistanceESP", {
 
 registerToggle(Tabs.Visuals, "WeaponESP", {
     Title = "Show Equipped Weapon",
-    Desc = "Includes the held weapon in overhead tags",
+    Desc = "",
     Value = true,
 })
 
 registerDropdown(Tabs.Visuals, "ESPColorName", {
     Title = "ESP Accent Color",
-    Values = { "Mint Green", "Crimson Red", "Electric Blue", "Neon Purple", "Pure White", "Golden Yellow" },
-    Value = "Mint Green",
+    Values = { "Green", "Red", "Blue", "Purple", "White", "Yellow" },
+    Value = "Green",
     Callback = function(val)
         zerohub.ESPColor = ESP_COLOR_MAP[val] or zerohub.ESPColor
         safeRun("ESPColorToggle", refreshAll3DESP)
@@ -1044,7 +1044,7 @@ local origClockTime = Lighting.ClockTime
 
 registerToggle(Tabs.World, "Fullbright", {
     Title = "Fullbright",
-    Desc = "Removes dark shadows and map fog",
+    Desc = "Removes shadows and fog",
     Value = false,
     Callback = function(state)
         if state then
@@ -1073,7 +1073,7 @@ registerToggle(Tabs.World, "CustomTime", {
 })
 
 registerSlider(Tabs.World, "TimeOfDay", {
-    Title = "Clock Time (0 = Midnight, 12 = Noon)",
+    Title = "Time 0 = Midnight, 12 = Noon",
     Step = 1,
     Value = { Min = 0, Max = 24, Default = 12 },
     Callback = function(val)
@@ -1098,25 +1098,25 @@ registerToggle(Tabs.World, "Crosshair", {
 Tabs.Movement:Section({ Title = "Speed & Jump" })
 
 registerToggle(Tabs.Movement, "SpeedBoost", {
-    Title = "Speed Boost (CFrame)",
-    Desc = "Multiplies your horizontal movement speed",
+    Title = "Speed Boost",
+    Desc = "",
     Value = false,
 })
 
 registerSlider(Tabs.Movement, "SpeedBoost", {
-    Title = "Speed Multiplier",
+    Title = "Speed Meter",
     Step = 0.1,
     Value = { Min = 0.2, Max = 4.5, Default = 1.4 },
 })
 
 registerToggle(Tabs.Movement, "JumpBoost", {
     Title = "Jump Boost",
-    Desc = "Amplifies vertical jump height",
+    Desc = "",
     Value = false,
 })
 
 registerSlider(Tabs.Movement, "JumpBoost", {
-    Title = "Jump Velocity",
+    Title = "Jump Meter",
     Step = 2,
     Value = { Min = 45, Max = 140, Default = 60 },
 })
@@ -1231,7 +1231,7 @@ registerToggle(Tabs.Skins, "AutoWrap", {
 
 registerToggle(Tabs.Skins, "RainbowVM", {
     Title = "Rainbow Viewmodel",
-    Desc = "Cycles your held weapon through an RGB spectrum",
+    Desc = "",
     Value = false,
 })
 
@@ -1384,7 +1384,7 @@ local function refreshConfigDropdown()
 end
 
 Tabs.Configs:Button({
-    Title = "Save / Overwrite Config",
+    Title = "Save/Overwrite Config",
     Callback = function()
         local name = (zerohub.ConfigNameInput ~= "" and zerohub.ConfigNameInput) or zerohub.SelectedConfig or "default"
         local ok, json = pcall(serializeConfig)
@@ -1409,7 +1409,7 @@ Tabs.Configs:Button({
 })
 
 Tabs.Configs:Button({
-    Title = "Load Selected Config",
+    Title = "Load Config",
     Callback = function()
         local name = zerohub.SelectedConfig or "default"
         local path = zerohub.ConfigFolder .. "/" .. name .. ".json"
@@ -1428,7 +1428,7 @@ Tabs.Configs:Button({
 })
 
 Tabs.Configs:Button({
-    Title = "Delete Selected Config",
+    Title = "Delete Config",
     Callback = function()
         local name = zerohub.SelectedConfig
         local path = zerohub.ConfigFolder .. "/" .. tostring(name) .. ".json"
@@ -1494,7 +1494,7 @@ Tabs.Configs:Button({
 local importJsonString = ""
 Tabs.Configs:Input({
     Title = "Import Config JSON",
-    Placeholder = "Paste exported JSON here...",
+    Placeholder = "Paste exported JSON here",
     Value = "",
     Callback = function(val)
         importJsonString = val
