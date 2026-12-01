@@ -74,8 +74,6 @@ local zerohub = {
         FlySpeed = 75,
         SpinSpeed = 40,
         SelectedWrap = "Galaxy",
-        SelectedHitSound = "Rust Headshot",
-        HitSoundVolume = 1.5,
     },
     Controls = {},
     AimbotKeyEnum = Enum.UserInputType.MouseButton2,
@@ -908,15 +906,6 @@ local function getCrosshairOpponentHit()
     return nil, nil
 end
 
-local HIT_SOUNDS = {
-    ["Rust Headshot"] = 4764109000,
-    ["CS:GO Headshot"] = 1347140027,
-    ["Neverlose"] = 6534948092,
-    ["Skeet / Gamesense"] = 5447626464,
-    ["Bameware"] = 3124331820,
-    ["Bell Ding"] = 160432334,
-    ["TF2 Critical"] = 296102734,
-    ["Bubble Pop"] = 198598793,
 }
 local WRAP_PRESETS = {
     ["Galaxy"] = { Color = Color3.fromRGB(115, 65, 255), Material = Enum.Material.ForceField },
@@ -949,12 +938,6 @@ local AIM_KEY_MAP = {
 
 zerohub.AimbotKeyEnum = AIM_KEY_MAP[zerohub.Values.AimbotKey] or Enum.UserInputType.MouseButton2
 
-local PooledHitSound = Instance.new("Sound")
-PooledHitSound.Name = "ZH_HitSound"
-PooledHitSound.SoundId = "rbxassetid://4764109000"
-PooledHitSound.Volume = 1.5
-PooledHitSound.Parent = SoundService
-
 local PooledHitmarker = Instance.new("TextLabel")
 PooledHitmarker.Name = "ZH_Hitmarker"
 PooledHitmarker.BackgroundTransparency = 1
@@ -972,14 +955,6 @@ local lastHitFeedbackTime = 0
 local function playHitFeedback(targetPos)
     if (tick() - lastHitFeedbackTime) < 0.06 then return end
     lastHitFeedbackTime = tick()
-
-    if zerohub.Toggles.HitSound then
-        pcall(function()
-            local id = HIT_SOUNDS[zerohub.Values.SelectedHitSound] or 4764109000
-            PooledHitSound.SoundId = "rbxassetid://" .. id
-            PooledHitSound.Volume = zerohub.Values.HitSoundVolume
-            PooledHitSound:Play()
-        end)
     end
 
     if zerohub.Toggles.Hitmarker2D and targetPos then
@@ -1866,42 +1841,6 @@ registerToggle(Tabs.World, "Hitmarker2D", {
     Value = false,
 })
 
-registerToggle(Tabs.World, "HitSound", {
-    Title = "Enable Custom Hit Sound",
-    Desc = "Plays custom hitmarker audio when shooting",
-    Value = false,
-})
-
-local hitSoundNames = {}
-for name in pairs(HIT_SOUNDS) do table.insert(hitSoundNames, name) end
-table.sort(hitSoundNames)
-
-registerDropdown(Tabs.World, "SelectedHitSound", {
-    Title = "Select Hit Sound",
-    Values = hitSoundNames,
-    Value = "Rust Headshot",
-})
-
-registerSlider(Tabs.World, "HitSoundVolume", {
-    Title = "Hit Sound Volume",
-    Desc = "Volume level for custom hitmarker sounds",
-    Step = 0.1,
-    Value = { Min = 0.2, Max = 5.0, Default = 1.5 },
-})
-
-Tabs.World:Button({
-    Title = "Preview Hit Sound",
-    Desc = "Plays the selected hitmarker audio",
-    Callback = function()
-        local id = HIT_SOUNDS[zerohub.Values.SelectedHitSound] or 4764109000
-        pcall(function()
-            PooledHitSound.SoundId = "rbxassetid://" .. id
-            PooledHitSound.Volume = zerohub.Values.HitSoundVolume
-            PooledHitSound:Play()
-        end)
-    end
-})
-
 local origAmbient = Lighting.Ambient
 local origBrightness = Lighting.Brightness
 local origFogEnd = Lighting.FogEnd
@@ -2446,9 +2385,6 @@ local function unloadZerohub()
     end
     if ESPHolder and ESPHolder.Parent then
         pcall(function() ESPHolder:Destroy() end)
-    end
-    if PooledHitSound and PooledHitSound.Parent then
-        pcall(function() PooledHitSound:Destroy() end)
     end
     pcall(function() OverlayGui:Destroy() end)
     pcall(function() Window.Destroy() end)
