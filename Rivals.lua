@@ -2419,6 +2419,70 @@ Tabs.Configs:Button({
 ----------------------------------------------------------------------
 Tabs.Settings:Section({ Title = "Script Session" })
 
+-- Auto Execute & Auto Minimize (disimpan di Levian Hub/rivals_configs/session.json)
+local SESSION_FILE = zerohub.ConfigFolder .. "/session.json"
+local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://levianstore.my.id/Rivals.lua"))()' -- ganti jika URL script berbeda
+local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+local autoExecQueued = false
+
+local function saveSessionSettings()
+    if not hasFileSystem then return end
+    pcall(function()
+        ensureConfigDir()
+        writefile(SESSION_FILE, HttpService:JSONEncode({
+            AutoExecute = zerohub.Toggles.AutoExecute == true,
+            AutoMinimize = zerohub.Toggles.AutoMinimize == true,
+        }))
+    end)
+end
+
+if hasFileSystem and type(isfile) == "function" then
+    pcall(function()
+        if isfile(SESSION_FILE) then
+            local saved = HttpService:JSONDecode(readfile(SESSION_FILE))
+            zerohub.Toggles.AutoExecute = saved.AutoExecute == true
+            zerohub.Toggles.AutoMinimize = saved.AutoMinimize == true
+        end
+    end)
+end
+
+zerohub.Connections.AutoExecTeleport = LocalPlayer.OnTeleport:Connect(function(state)
+    if autoExecQueued or not zerohub.Toggles.AutoExecute then return end
+    if state == Enum.TeleportState.Started or state == Enum.TeleportState.InProgress then
+        if type(queueTeleport) == "function" then
+            autoExecQueued = pcall(queueTeleport, AUTOEXEC_SOURCE)
+        end
+    end
+end)
+
+registerToggle(Tabs.Settings, "AutoExecute", {
+    Title = "Auto Execute",
+    Desc = "J",
+    Value = false,
+    Callback = function(state)
+        saveSessionSettings()
+        if state and type(queueTeleport) ~= "function" then
+            notify("Auto Execute", "Executor ini tidak mendukung queue_on_teleport")
+        end
+    end
+})
+
+registerToggle(Tabs.Settings, "AutoMinimize", {
+    Title = "Auto Minimize",
+    Desc = "",
+    Value = false,
+    Callback = function()
+        saveSessionSettings()
+    end
+})
+
+Tabs.Settings:Button({
+    Title = "Unload Levian Hub",
+    Callback = function()
+        unloadZerohub()
+    end
+})
+
 local function unloadZerohub()
     for k in pairs(zerohub.Toggles) do
         zerohub.Toggles[k] = false
