@@ -3074,3 +3074,12 @@ end)
 
 logEvent("BOOT", "Levian Hub | Rivals loaded", zerohub.Version)
 notify("Levian Hub", "Rivals loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", 3)
+
+if zerohub.Toggles.AutoMinimize then
+    task.delay(1, function()
+        pcall(function()
+            Window.SetVisible(false)
+            notify("Levian Hub", 3)
+        end)
+    end)
+end
