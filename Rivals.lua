@@ -2476,48 +2476,6 @@ registerToggle(Tabs.Settings, "AutoMinimize", {
     end
 })
 
-Tabs.Settings:Button({
-    Title = "Unload Levian Hub",
-    Callback = function()
-        unloadZerohub()
-    end
-})
-
-local function unloadZerohub()
-    for k in pairs(zerohub.Toggles) do
-        zerohub.Toggles[k] = false
-    end
-    for _, conn in pairs(zerohub.Connections) do
-        pcall(function() conn:Disconnect() end)
-    end
-    zerohub.Connections = {}
-    LockedTargetPlayer = nil
-    pcall(updateEnemyHitboxes)
-    pcall(restoreNoclipCollisions)
-    pcall(function()
-        local hum = getHum()
-        if hum then hum.AutoRotate = true end
-        Lighting.Ambient = origAmbient
-        Lighting.Brightness = origBrightness
-        Lighting.FogEnd = origFogEnd
-        Lighting.ClockTime = origClockTime
-    end)
-    for p in pairs(ESPPool) do
-        cleanupPlayerVisuals(p)
-    end
-    for p in pairs(BoxPool) do
-        cleanupPlayerVisuals(p)
-    end
-    if ESPHolder and ESPHolder.Parent then
-        pcall(function() ESPHolder:Destroy() end)
-    end
-    if PooledHitSound and PooledHitSound.Parent then
-        pcall(function() PooledHitSound:Destroy() end)
-    end
-    pcall(function() OverlayGui:Destroy() end)
-    pcall(function() Window.Destroy() end)
-end
-
 globalEnv.zerohub_cleanup = unloadZerohub
 
 Tabs.Settings:Button({
