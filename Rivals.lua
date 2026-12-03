@@ -3073,7 +3073,7 @@ zerohub.Connections.MainJump = UserInputService.JumpRequest:Connect(function()
 end)
 
 logEvent("BOOT", "Levian Hub | Rivals loaded", zerohub.Version)
-notify("Levian Hub", "Rivals loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", 3)
+notify("Levian Hub", "Rivals loaded (" .. (IsMobile and "Mobile" or "PC") .. ")",)
 
 if zerohub.Toggles.AutoMinimize then
     task.delay(1, function()
