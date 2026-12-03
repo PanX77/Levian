@@ -18,6 +18,7 @@ local cfg = {
 	raid = "None",
 	raidDifficulty = "Normal",
 	raidMode = "Solo",
+	raidCustom = "", -- manual raid id (from the Raid Spy); empty = use the built-in id
 	dungeonFloor = "None",
 	dungeonMode = "Solo",
 	cardFallback = "Pick first card",
@@ -192,6 +193,9 @@ for _, r in ipairs(RAIDS) do
 	RAID_NAMES[#RAID_NAMES + 1] = r[1]
 end
 local function raidId()
+	if cfg.raid ~= "None" and type(cfg.raidCustom) == "string" and cfg.raidCustom:match("%S") then
+		return (cfg.raidCustom:gsub("^%s+", ""):gsub("%s+$", "")) -- id found with the Raid Spy
+	end
 	for _, r in ipairs(RAIDS) do
 		if r[1] == cfg.raid then
 			return r[2]
@@ -244,26 +248,36 @@ local function joinRaidOnce()
 		return false, "Raid remotes not found - in the lobby?"
 	end
 	local size = PARTY_SIZE[cfg.raidMode] or 1
+	local function fire(remote, ...)
+		local args = table.pack(...)
+		local ok, err = pcall(function()
+			remote:FireServer(table.unpack(args, 1, args.n))
+		end)
+		return ok, err
+	end
 	-- the game's own order: SelectRaid, SetDifficulty, EnterQueue, SelectRaid, PartySizeSelected, Created
-	r.rqEvent:FireServer("SelectRaid", id)
+	local ok1, e1 = fire(r.rqEvent, "SelectRaid", id)
+	if not ok1 then
+		return false, "SelectRaid error: " .. tostring(e1)
+	end
 	task.wait(0.15)
-	r.wsEvent:FireServer("SetDifficulty", cfg.raidDifficulty)
+	fire(r.wsEvent, "SetDifficulty", cfg.raidDifficulty)
 	task.wait(0.15)
 	local ok, res = pcall(function()
 		return r.rqFunc:InvokeServer("EnterQueue")
 	end)
 	if not ok then
-		return false, "EnterQueue error: " .. tostring(res)
+		return false, ("EnterQueue error (id=%s): %s"):format(id, tostring(res))
 	end
 	if res ~= true then
-		return false, "EnterQueue rejected: " .. tostring(res)
+		return false, ("EnterQueue rejected (id=%s): %s. Wrong raid id? Use Raid Spy, then paste the id in 'Custom raid id'."):format(id, tostring(res))
 	end
-	r.rqEvent:FireServer("SelectRaid", id) -- picked again right after EnterQueue
+	fire(r.rqEvent, "SelectRaid", id) -- picked again right after EnterQueue
 	task.wait(0.1)
-	r.rqEvent:FireServer("PartySizeSelected", size)
+	fire(r.rqEvent, "PartySizeSelected", size)
 	task.wait(0.1)
-	r.rqEvent:FireServer("Created")
-	return true, ("Raid: %s / %s / %s"):format(tostring(cfg.raid), tostring(cfg.raidDifficulty), tostring(cfg.raidMode))
+	fire(r.rqEvent, "Created")
+	return true, ("Raid: %s (%s) / %s / %s"):format(tostring(cfg.raid), id, tostring(cfg.raidDifficulty), tostring(cfg.raidMode))
 end
 
 local function joinDungeonOnce()
@@ -2494,6 +2508,199 @@ local function applyConfig(name)
 	return true
 end
 
+---------------------------------------------------------------- remote spy (find raid / dragon names)
+-- Turn it on, then pick the raid by hand in the game's own menu. Every remote call the game
+-- sends (and every server reply) from the queue / world / raid remotes is logged here.
+local SPY = (function() -- one local only (the script is close to Lua's 200-locals limit)
+local S = { on = false, hooked = false, log = {}, found = {}, conns = {} }
+local S_MAX = 250
+
+local function spyFmt(v, depth)
+	depth = depth or 0
+	local t = typeof(v)
+	if t == "string" then
+		return string.format("%q", v)
+	elseif t == "table" then
+		if depth > 2 then
+			return "{...}"
+		end
+		local parts, n = {}, 0
+		for k, x in pairs(v) do
+			n = n + 1
+			if n > 12 then
+				parts[#parts + 1] = "..."
+				break
+			end
+			parts[#parts + 1] = "[" .. tostring(k) .. "]=" .. spyFmt(x, depth + 1)
+		end
+		return "{" .. table.concat(parts, ", ") .. "}"
+	elseif t == "Instance" then
+		return "<" .. v.ClassName .. " " .. v:GetFullName() .. ">"
+	end
+	return tostring(v)
+end
+
+local function spyScan(v, depth)
+	-- collect any string that mentions dragon
+	depth = depth or 0
+	if type(v) == "string" then
+		if v:lower():find("dragon", 1, true) and not S.found[v] then
+			S.found[v] = true
+			task.defer(function()
+				pcall(noti, "Spy: dragon name!", v, 8)
+			end)
+		end
+	elseif type(v) == "table" and depth < 3 then
+		for _, x in pairs(v) do
+			spyScan(x, depth + 1)
+		end
+	end
+end
+
+local function spyAdd(line)
+	S.log[#S.log + 1] = os.date("%H:%M:%S") .. " " .. line
+	if #S.log > S_MAX then
+		table.remove(S.log, 1)
+	end
+	print("[Spy] " .. line)
+end
+
+local function spyWatched(inst)
+	local path = inst:GetFullName()
+	if not path:find("_remotes", 1, true) then
+		return false, path
+	end
+	local low = path:lower()
+	return (low:find("queue", 1, true) or low:find("worldselection", 1, true) or low:find("raid", 1, true) or low:find("dragon", 1, true)) and true or false, path
+end
+
+local function spyInstall()
+	if S.hooked then
+		return true
+	end
+	if not (hookmetamethod and getnamecallmethod) then
+		return false
+	end
+	local wrap = newcclosure or function(f)
+		return f
+	end
+	local old
+	old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+		local method = getnamecallmethod()
+		if S.on and (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
+			if not (checkcaller and checkcaller()) then -- skip this script's own calls
+				local args = table.pack(...)
+				pcall(function()
+					if self:IsA("RemoteEvent") or self:IsA("RemoteFunction") then
+						local watch, path = spyWatched(self)
+						if watch then
+							local parts = {}
+							for i = 1, args.n do
+								parts[i] = spyFmt(args[i])
+								spyScan(args[i])
+							end
+							spyAdd(("%s  %s(%s)"):format(path, method, table.concat(parts, ", ")))
+						end
+					end
+				end)
+			end
+		end
+		return old(self, ...)
+	end))
+	S.hooked = true
+	return true
+end
+
+local function spyListen()
+	for _, c in ipairs(S.conns) do
+		pcall(function()
+			c:Disconnect()
+		end)
+	end
+	S.conns = {}
+	for _, d in ipairs(RS:GetDescendants()) do
+		if d:IsA("RemoteEvent") then
+			local watch, path = spyWatched(d)
+			if watch then
+				S.conns[#S.conns + 1] = d.OnClientEvent:Connect(function(...)
+					if not S.on then
+						return
+					end
+					local args = table.pack(...)
+					local parts = {}
+					for i = 1, args.n do
+						parts[i] = spyFmt(args[i])
+						spyScan(args[i])
+					end
+					spyAdd(("%s  <- server(%s)"):format(path, table.concat(parts, ", ")))
+				end)
+			end
+		end
+	end
+end
+
+local function spySet(v)
+	if v then
+		if not spyInstall() then
+			return false, "This executor has no hookmetamethod"
+		end
+		S.on = true
+		spyListen()
+	else
+		S.on = false
+		for _, c in ipairs(S.conns) do
+			pcall(function()
+				c:Disconnect()
+			end)
+		end
+		S.conns = {}
+	end
+	return true
+end
+
+local function spyText()
+	return table.concat(S.log, "\n")
+end
+
+-- search the game for anything named like the given word (raid models, GUI text, remotes, values)
+local function findNames(word)
+	word = word:lower()
+	local out, seen = {}, {}
+	local function add(label)
+		if not seen[label] then
+			seen[label] = true
+			out[#out + 1] = label
+		end
+	end
+	local Players = game:GetService("Players")
+	local roots = { RS, workspace, game:GetService("StarterGui") }
+	pcall(function()
+		roots[#roots + 1] = Players.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	end)
+	for _, root in ipairs(roots) do
+		pcall(function()
+			for _, d in ipairs(root:GetDescendants()) do
+				if d.Name:lower():find(word, 1, true) then
+					add(d.ClassName .. ": " .. d.Name)
+				end
+				if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text:lower():find(word, 1, true) then
+					add("Text: " .. d.Text:sub(1, 40) .. "  (" .. d.Name .. ")")
+				end
+				if d:IsA("StringValue") and d.Value:lower():find(word, 1, true) then
+					add("StringValue " .. d.Name .. " = " .. d.Value)
+				end
+				if #out >= 40 then
+					return
+				end
+			end
+		end)
+	end
+	return out
+end
+S.set, S.text, S.find = spySet, spyText, findNames
+return S
+end)()
+
 ---------------------------------------------------------------- UI
 local Main = UI.CreateMain({ Title = "Levian Hub", Desc = " - Final Swarm" })
 local PageA = Main.CreatePage({ Page_Name = "About Us", Page_Title = "About Us" })
@@ -2572,6 +2779,59 @@ reg.raidMode = SR.CreateDropdown({ Title = "Mode", List = { "Solo", "Duo", "Trio
 	cfg.raidMode = v
 	save()
 end)
+reg.raidCustom = SR.CreateBox({ Title = "Custom raid id (optional)", Default = tostring(cfg.raidCustom or "") }, function(v)
+	cfg.raidCustom = tostring(v or "")
+	save()
+end)
+SR.CreateLabel({ Title = "Empty = built-in id. Paste the id from Raid Spy here if Dragon Colosseum fails." })
+
+local SSp = Page.CreateSection("RAID SPY")
+tog.raidSpy = SSp.CreateToggle({ Title = "Raid Spy", Desc = "ON, then pick the raid by hand in the game menu", Default = false }, function(v)
+	local ok, err = SPY.set(v and true or false)
+	if not ok then
+		noti("Raid Spy", err, 5)
+		pcall(tog.raidSpy.SetValue, false)
+		return
+	end
+	noti("Raid Spy", v and "ON - now pick the Dragon raid in the game menu" or "OFF", 4)
+end)
+SSp.CreateButton({ Title = "Show last calls" }, function()
+	if #SPY.log == 0 then
+		noti("Raid Spy", "Nothing logged yet", 3)
+		return
+	end
+	local from = math.max(1, #SPY.log - 3)
+	noti("Raid Spy", table.concat(SPY.log, "\n", from, #SPY.log), 12)
+end)
+SSp.CreateButton({ Title = "Copy full log" }, function()
+	local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
+	if #SPY.log == 0 then
+		noti("Raid Spy", "Log is empty", 3)
+	elseif copy and pcall(copy, SPY.text()) then
+		noti("Raid Spy", "Copied " .. #SPY.log .. " lines", 3)
+	else
+		noti("Raid Spy", "No clipboard - see the executor console (F9)", 5)
+	end
+end)
+SSp.CreateButton({ Title = "Clear log" }, function()
+	SPY.log, SPY.found = {}, {}
+	noti("Raid Spy", "Cleared", 2)
+end)
+SSp.CreateButton({ Title = "Find 'dragon' names" }, function()
+	local list = SPY.find("dragon")
+	if #list == 0 then
+		noti("Raid Spy", "No 'dragon' names in this place", 4)
+	else
+		local text = table.concat(list, "\n")
+		print("[Spy] dragon names:\n" .. text)
+		local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
+		if copy then
+			pcall(copy, text)
+		end
+		noti("Raid Spy", table.concat(list, " | "):sub(1, 220), 10)
+	end
+end)
+SSp.CreateLabel({ Title = "Look for SelectRaid in the log: its 2nd value is the raid id." })
 
 local SD = Page.CreateSection("DUNGEON")
 -- floors available to this account (GetFloorLimit = highest unlocked floor)
