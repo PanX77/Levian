@@ -337,7 +337,7 @@ MobileBarCorner.Parent = MobileBar
 
 local MobileBarStroke = Instance.new("UIStroke")
 MobileBarStroke.Thickness = 1.2
-MobileBarStroke.Color = Color3.fromRGB(0, 255, 170)
+MobileBarStroke.Color = Color3.fromRGB(255, 204, 0)
 MobileBarStroke.Transparency = 0.35
 MobileBarStroke.Parent = MobileBar
 
