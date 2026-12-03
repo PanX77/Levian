@@ -2457,7 +2457,7 @@ end)
 
 registerToggle(Tabs.Settings, "AutoExecute", {
     Title = "Auto Execute",
-    Desc = "J",
+    Desc = "",
     Value = false,
     Callback = function(state)
         saveSessionSettings()
