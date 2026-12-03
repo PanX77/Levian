@@ -2420,15 +2420,19 @@ Tabs.Configs:Button({
 Tabs.Settings:Section({ Title = "Script Session" })
 
 -- Auto Execute & Auto Minimize (disimpan di Levian Hub/rivals_configs/session.json)
-local SESSION_FILE = zerohub.ConfigFolder .. "/session.json"
+local SESSION_DIR = "Levian Hub"
+local SESSION_FILE = SESSION_DIR .. "/rivals_session.json"
+local canSessionFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
 local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://levianstore.my.id/Rivals.lua"))()' -- ganti jika URL script berbeda
 local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
 local autoExecQueued = false
 
 local function saveSessionSettings()
-    if not hasFileSystem then return end
+    if not canSessionFS then return end
     pcall(function()
-        ensureConfigDir()
+        if type(makefolder) == "function" and type(isfolder) == "function" and not isfolder(SESSION_DIR) then
+            makefolder(SESSION_DIR)
+        end
         writefile(SESSION_FILE, HttpService:JSONEncode({
             AutoExecute = zerohub.Toggles.AutoExecute == true,
             AutoMinimize = zerohub.Toggles.AutoMinimize == true,
@@ -2436,7 +2440,7 @@ local function saveSessionSettings()
     end)
 end
 
-if hasFileSystem and type(isfile) == "function" then
+if canSessionFS then
     pcall(function()
         if isfile(SESSION_FILE) then
             local saved = HttpService:JSONDecode(readfile(SESSION_FILE))
