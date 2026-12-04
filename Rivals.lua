@@ -1,11 +1,3 @@
-if game.GameId ~= 6035872082 then
-    return
-end
-
-if not game:IsLoaded() then
-    game.Loaded:Wait()
-end
-
 local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 if type(globalEnv.zerohub_cleanup) == "function" then
     pcall(globalEnv.zerohub_cleanup)
