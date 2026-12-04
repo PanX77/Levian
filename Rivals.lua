@@ -3079,7 +3079,7 @@ if zerohub.Toggles.AutoMinimize then
     task.delay(1, function()
         pcall(function()
             Window.SetVisible(false)
-            notify("Levian Hub", 3)
+            notify("Levian Hub",)
         end)
     end)
 end
