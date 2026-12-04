@@ -1,7 +1,6 @@
 --[[
 	Levian Hub - Final Swarm
 ]]
-print("Ignore this i just tes 12")
 local HttpService = game:GetService("HttpService")
 local LOBBY_ID, MATCH_ID = 99521272836282, 79787558257549
 local IN_LOBBY = game.PlaceId == LOBBY_ID -- the Lobby tab only exists in the lobby, not in a match
@@ -18,6 +17,21 @@ local cfg = {
 	raid = "None",
 	raidDifficulty = "Normal",
 	raidMode = "Solo",
+	event = "None", -- None / Festive / Halloween
+	raidStatues = "RaidTomb", -- 50%: statue (tomb) names to hit, comma separated (Enemies.RaidTomb)
+	eventPad = "Festive", -- name of the Festive pad / prompt in the lobby
+	raidMove = "Tween", -- Auto Raid movement: Safe (run and jump) or Tween
+	raidStage = "Auto", -- Sand Worm / Dragon: Auto or a fixed stage 1-5
+	raidHazards = "", -- extra hazard names to dodge during a raid (red circle, quicksand ...)
+	swPillars = "", -- Sand Worm 70%: pillar / white box names
+	swSpikes = "", -- Sand Worm 55%: spike pillar names (yellow circle)
+	swRocks = "", -- Sand Worm 40%: rock names
+	swLumps = "", -- Sand Worm 20%: sand lump names
+	swRing = 27, -- Sand Worm 20%: distance to keep from the worm (used when the throw ring is not visible)
+	drGold = "", -- Dragon 100%: gold circle names
+	drSafe = "", -- Dragon 80% / 35%: safe circle / tube names
+	drCatapult = "", -- Dragon 60%: catapult / area names
+	drEdge = "", -- Dragon 15%: arena edge names
 	raidCustom = "", -- manual raid id (from the Raid Spy); empty = use the built-in id
 	dungeonFloor = "None",
 	dungeonMode = "Solo",
@@ -47,7 +61,7 @@ local cfg = {
 	dodgeMode = "Tween",
 	dodgeSpeed = 60,
 	dodgeMargin = 6,
-	bossName = "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm", -- boss names, comma separated (Colosseum boss model = ZombieRaidBoss)
+	bossName = "ZombieRaidBoss,SandWorm,DragonBoss", -- boss names, comma separated (Colosseum boss model = ZombieRaidBoss)
 	dodgeRed = true, -- also dodge flat red parts (lines), not only parts with a matching name
 	raidSelect = "Colosseum",
 	raidDiscard = false, -- raid reward screen: true = Discard, false = the ticket (claim the reward)
@@ -69,8 +83,14 @@ end)
 if type(cfg.challenges) ~= "table" then
 	cfg.challenges = {}
 end
-if cfg.bossName == "Boss" or cfg.bossName == "Zombie King,Sand Worm" then
-	cfg.bossName = "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm" -- old defaults
+if cfg.bossName == "Boss" or cfg.bossName == "Zombie King,Sand Worm" or cfg.bossName == "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm" or cfg.bossName == "ZombieRaidBoss,RaidBoss,Zombie King,Sand Worm,DragonBoss_Rigged" then
+	cfg.bossName = "ZombieRaidBoss,SandWorm" -- old defaults
+end
+if cfg.bossName == "ZombieRaidBoss,SandWorm" then
+	cfg.bossName = "ZombieRaidBoss,SandWorm,DragonBoss"
+end
+if cfg.raidStatues == "Rock" then
+	cfg.raidStatues = "RaidTomb" -- old default
 end
 if cfg.raidZones == "Capture,Corner" or cfg.raidZones == "RaidCrystalShrine" then
 	cfg.raidZones = "ShrinePoint" -- old defaults (the 4 corner markers)
@@ -78,6 +98,20 @@ end
 if cfg.raidRocks == "Rock,Stone,Platform" then
 	cfg.raidRocks = "Rock" -- old default (matched the tall Stone attack pillars)
 end
+-- object names found with the Object Spy (no longer editable)
+local RN = {
+	boss = "ZombieRaidBoss,SandWorm,DragonBoss",
+	zones = "ShrinePoint",
+	rocks = "Rock",
+	statues = "RaidTomb",
+	hazards = "Quicksand,MaelstromMaw,FillTelegraph,DragonSpinTell,DragonTwister,DragonTar,LavaArea,DragonWash,DragonLanceFire",
+	swLee = "LeeZone",
+	swWade = "SandWormWadeRing",
+	swBoulder = "SandWormBoulder",
+	drHoard = "DragonHoard",
+	drTube = "DragonUpdraft",
+	drLoad = "LoadZone",
+}
 if cfg.dodgePatterns == "HitCircle,Telegraph,Indicator,AOE,DangerZone" then
 	cfg.dodgePatterns = "DangerArea,Telegraph,Indicator,HitCircle,AOE" -- old default
 end
@@ -139,6 +173,7 @@ local function getRemotes()
 	end
 	local ws, qs, rq = root.WorldSelection, root.QueueService, root:FindFirstChild("RaidQueueService")
 	local dq = root:FindFirstChild("DungeonQueueService")
+	local fq = root:FindFirstChild("FestiveQueueService")
 	return {
 		wsEvent = ws:FindFirstChildOfClass("RemoteEvent"),
 		wsFunc = ws:FindFirstChildOfClass("RemoteFunction"),
@@ -147,6 +182,8 @@ local function getRemotes()
 		rqFunc = rq and rq:FindFirstChildOfClass("RemoteFunction"),
 		dqEvent = dq and dq:FindFirstChildOfClass("RemoteEvent"),
 		dqFunc = dq and dq:FindFirstChildOfClass("RemoteFunction"),
+		fqEvent = fq and fq:FindFirstChildOfClass("RemoteEvent"),
+		fqFunc = fq and fq:FindFirstChildOfClass("RemoteFunction"),
 	}
 end
 
@@ -186,16 +223,13 @@ local PARTY_SIZE = { Solo = 1, Duo = 2, Trio = 3, Squad = 4 }
 local RAIDS = {
 	{ "Colosseum", "Colosseum" },
 	{ "Sand Worm", "SandWorm" },
-	{ "Dragon Colosseum", "DragonColosseum" },
+	{ "Dragon Colosseum", "Dragon" },
 }
 local RAID_NAMES = { "None" }
 for _, r in ipairs(RAIDS) do
 	RAID_NAMES[#RAID_NAMES + 1] = r[1]
 end
 local function raidId()
-	if cfg.raid ~= "None" and type(cfg.raidCustom) == "string" and cfg.raidCustom:match("%S") then
-		return (cfg.raidCustom:gsub("^%s+", ""):gsub("%s+$", "")) -- id found with the Raid Spy
-	end
 	for _, r in ipairs(RAIDS) do
 		if r[1] == cfg.raid then
 			return r[2]
@@ -314,7 +348,132 @@ local function joinDungeonOnce()
 	return true, ("Dungeon: Floor %d / %s"):format(floor, tostring(cfg.dungeonMode))
 end
 
--- joins whichever of Campaign / Raid / Dungeon is not "None"
+-- Festive event. There is no join remote: the game joins you when you step into the Festive pad (the circle with the
+-- "Festive Fight: step in!" countdown) and the server answers "FestiveJoined". So: find the pad, step in, and only report
+-- success when the answer arrives.
+local FESTIVE = (function()
+	local F = {}
+	local function padParts()
+		local P = game:GetService("Players")
+		local pads, seen = {}, {}
+		local function add(part)
+			if part and part:IsA("BasePart") and not seen[part] then
+				seen[part] = true
+				pads[#pads + 1] = part
+			end
+		end
+		-- 1) the pad a "Festive ..." label hangs on (CountdownLabel / PlayerCountLabel / Difficulty)
+		local roots = { workspace }
+		local pg = P.LocalPlayer and P.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if pg then
+			roots[#roots + 1] = pg
+		end
+		for _, root in ipairs(roots) do
+			for _, d in ipairs(root:GetDescendants()) do
+				if d:IsA("TextLabel") and d.Text:lower():find("festive", 1, true) and (d.Name == "CountdownLabel" or d.Name == "PlayerCountLabel" or d.Name == "Difficulty") then
+					local g = d:FindFirstAncestorWhichIsA("BillboardGui") or d:FindFirstAncestorWhichIsA("SurfaceGui")
+					if g then
+						local a = g.Adornee or g.Parent
+						if a and a:IsA("Attachment") then
+							a = a.Parent
+						end
+						if a and a:IsA("Model") then
+							a = a.PrimaryPart or a:FindFirstChildWhichIsA("BasePart", true)
+						end
+						add(a)
+					end
+				end
+			end
+		end
+		for _, d in ipairs(workspace:GetDescendants()) do
+			-- 2) the model that holds the "Festive" configuration: its touch parts (or its biggest part)
+			if d:IsA("Configuration") and d.Name == "Festive" and d.Parent and d.Parent ~= workspace then
+				local found = false
+				for _, x in ipairs(d.Parent:GetDescendants()) do
+					if x:IsA("BasePart") and x:FindFirstChildOfClass("TouchInterest") then
+						add(x)
+						found = true
+					end
+				end
+				if not found then
+					add(d.Parent:FindFirstChildWhichIsA("BasePart", true))
+				end
+			-- 3) any touch part with "festive" in its path
+			elseif d:IsA("BasePart") and d:FindFirstChildOfClass("TouchInterest") and d:GetFullName():lower():find("festive", 1, true) then
+				add(d)
+			end
+		end
+		return pads
+	end
+
+	function F.join()
+		local r = getRemotes()
+		if not r or not r.fqEvent then
+			return false, "Festive remotes not found - is the event running?"
+		end
+		local char = game:GetService("Players").LocalPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp then
+			return false, "Character not found"
+		end
+		local joined = false
+		local conn = r.fqEvent.OnClientEvent:Connect(function(a)
+			if a == "FestiveJoined" then
+				joined = true
+			end
+		end)
+		local function waitJoined(sec)
+			local t = os.clock()
+			while not joined and os.clock() - t < sec do
+				task.wait(0.1)
+			end
+			return joined
+		end
+		local tried = 0
+		for _, part in ipairs(padParts()) do
+			if joined or tried >= 8 then
+				break
+			end
+			tried = tried + 1
+			if firetouchinterest then
+				pcall(firetouchinterest, hrp, part, 0)
+				task.wait(0.1)
+				pcall(firetouchinterest, hrp, part, 1)
+				waitJoined(1)
+			end
+			if not joined then
+				hrp.CFrame = part.CFrame + Vector3.new(0, part.Size.Y / 2 + 3, 0) -- step into it
+				waitJoined(2.5)
+			end
+		end
+		conn:Disconnect()
+		if joined then
+			return true, "Event: Festive"
+		end
+		if tried == 0 then
+			return false, "Festive pad not found - go to the lobby (see 'Festive pad info')"
+		end
+		return false, ("Festive: stepped on %d pad(s) but the server did not answer"):format(tried)
+	end
+
+	function F.info()
+		local out = {}
+		for _, part in ipairs(padParts()) do
+			local p, z = part.Position, part.Size
+			out[#out + 1] = ("%s | %s | pos %d,%d,%d | size %dx%dx%d | touch %s"):format(
+				part.Name,
+				part:GetFullName(),
+				math.floor(p.X + 0.5), math.floor(p.Y + 0.5), math.floor(p.Z + 0.5),
+				math.floor(z.X + 0.5), math.floor(z.Y + 0.5), math.floor(z.Z + 0.5),
+				part:FindFirstChildOfClass("TouchInterest") and "yes" or "no"
+			)
+		end
+		return out
+	end
+	return F
+end)()
+
+-- joins whichever of Campaign / Raid / Dungeon / Event is not "None"
 local function joinSelected()
 	local active = {}
 	if cfg.map ~= "None" then
@@ -326,11 +485,17 @@ local function joinSelected()
 	if tonumber(cfg.dungeonFloor) then
 		active[#active + 1] = joinDungeonOnce
 	end
+	if cfg.event == "Festive" then
+		active[#active + 1] = FESTIVE.join
+	end
 	if #active > 1 then
-		return false, "Only one of Campaign / Raid / Dungeon can be active. Set the others to None."
+		return false, "Only one of Campaign / Raid / Dungeon / Event can be active. Set the others to None."
 	end
 	if #active == 0 then
-		return false, "Select a Map, a Raid or a Dungeon floor first."
+		if cfg.event == "Halloween" then
+			return nil -- Halloween does nothing
+		end
+		return false, "Select a Map, a Raid, a Dungeon floor or an Event first."
 	end
 	return active[1]()
 end
@@ -348,6 +513,10 @@ local function leaveQueue()
 	end
 	if r and r.dqEvent then
 		r.dqEvent:FireServer("Exited")
+		done = true
+	end
+	if r and r.fqEvent then
+		r.fqEvent:FireServer("Exited")
 		done = true
 	end
 	return done
@@ -1262,7 +1431,7 @@ end
 -- "Hit circle names" (comma separated) is treated as a circle on the ground. The circle radius is taken from the
 -- part size (half of its second-largest side, so flat discs and balls both work). If you stand inside one,
 -- you are moved straight out of it (Safe = Humanoid:MoveTo, Tween = fast CFrame steps at "Dodge speed").
--- The names are a guess: stand next to a circle and press "Show nearby flat parts" to see the real names.
+-- The names are a guess: stand next to a circle and use Object Spy (Raid tab) to see the real names.
 -- Auto Dodge (always) / Boss Dodge (only while a boss is alive) / Auto Raid (while it is on). Circles AND lines are avoided.
 local Players = game:GetService("Players")
 local dodgeOn = { campaign = false, campaignBoss = false, raid = false }
@@ -1296,7 +1465,7 @@ local function bossExists()
 	if os.clock() - bossAt > 2 then
 		bossAt = os.clock()
 		bossCache = false
-		local pats = splitNames(cfg.bossName)
+		local pats = splitNames(RN.boss)
 		if #pats == 0 then
 			pats = { "boss" }
 		end
@@ -1333,6 +1502,7 @@ local function activePatterns()
 	end
 	if dodgeOn.raid then
 		add(generic)
+		add(splitNames(RN.hazards))
 	end
 	if not any then
 		return nil
@@ -1515,8 +1685,9 @@ local function dodgeLoop(token)
 				local dt = RunService.Heartbeat:Wait()
 				if wtgt then
 					dodgeHit, dodgeBusy, lastDanger = true, true, os.clock()
-					if cfg.dodgeMode == "Safe" then
+					if ((dodgeOn.raid and cfg.raidMove) or cfg.dodgeMode) == "Safe" then
 						hum:MoveTo(wtgt)
+						hum.Jump = true
 					else
 						local to = wtgt - hrp.Position
 						local step = math.min(math.max(tonumber(cfg.dodgeSpeed) or 60, 5) * dt, to.Magnitude)
@@ -1550,83 +1721,16 @@ local function setDodge(key, v)
 	end
 end
 
--- enemies (non-player Humanoids) near you: shows the real boss name
-local function nearbyEnemies(radius)
-	local char = Players.LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
-		return nil
-	end
-	local best = {}
-	for _, h in ipairs(workspace:GetDescendants()) do
-		if h:IsA("Humanoid") and h.Health > 0 and h.Parent and not Players:GetPlayerFromCharacter(h.Parent) then
-			local root = h.Parent:FindFirstChild("HumanoidRootPart") or h.Parent:FindFirstChildWhichIsA("BasePart")
-			local dist = root and (root.Position - hrp.Position).Magnitude or math.huge
-			if dist <= radius and (not best[h.Parent.Name] or dist < best[h.Parent.Name]) then
-				best[h.Parent.Name] = dist
-			end
-		end
-	end
-	local list = {}
-	for n, d in pairs(best) do
-		list[#list + 1] = { n = n, d = d }
-	end
-	table.sort(list, function(a, b)
-		return a.d < b.d
-	end)
-	local out = {}
-	for i = 1, math.min(#list, 8) do
-		out[i] = list[i].n
-	end
-	return out
-end
-
--- flat parts near you with their names (to find the real hit circle name)
-local function nearbyFlat(radius)
-	local char = Players.LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
-		return nil
-	end
-	local best = {}
-	for _, d in ipairs(workspace:GetDescendants()) do
-		if d:IsA("BasePart") and not d:IsA("Terrain") and d.Transparency < 1 and not d:IsDescendantOf(char) then
-			local sz = d.Size
-			local thin = math.min(sz.X, sz.Y, sz.Z) <= 3 and math.max(sz.X, sz.Y, sz.Z) >= 4
-			local dist = (d.Position - hrp.Position).Magnitude
-			if thin and dist <= radius then
-				local m = d:FindFirstAncestorOfClass("Model")
-				if not (m and Players:GetPlayerFromCharacter(m)) then
-					if not best[d.Name] or dist < best[d.Name] then
-						best[d.Name] = dist
-					end
-				end
-			end
-		end
-	end
-	local list = {}
-	for n, dist in pairs(best) do
-		list[#list + 1] = { n = n, d = dist }
-	end
-	table.sort(list, function(a, b)
-		return a.d < b.d
-	end)
-	local out = {}
-	for i = 1, math.min(#list, 12) do
-		out[i] = list[i].n
-	end
-	return out
-end
-
 ---------------------------------------------------------------- auto raid (Colosseum)
 -- Plays the boss phases by the boss health (the boss = the non-player Humanoid matching "Boss names",
 -- otherwise the one with the most max health):
 --   75%  corner zones : active while the shrines exist (no boss health needed). Visits the ShrinePoint markers that still
 --                       have a shrine next to them, stays until that shrine is gone ("Max wait" is the limit), then the next.
---   50%  statues      : nothing - the player does NOT go near the statues (the weapons destroy them)
+--   50%  statues      : stands next to the statues (RaidTomb) until they are gone; "Max wait" is the limit
 --   25%  lava         : stand on the rocks; when a hit zone covers your rock (or you are off the rocks) hop to the
 --                       nearest rock that is not covered. Auto Dodge's pushing is paused during this phase.
--- While Auto Raid is on, hit zone dodging is on too. The object names are guesses: use the Raid tab buttons.
+-- Sand Worm / Dragon: phases by boss health too (wormStep / dragonStep); the object names are in RN at the top.
+-- While Auto Raid is on, hit zone dodging is on too.
 local RAID = {}
 do
 	local running, token = false, nil
@@ -1641,8 +1745,8 @@ do
 
 	-- boss health in percent: attributes / value objects on the boss model first (some bosses keep their real health
 	-- there and the Humanoid stays at 100/100), otherwise the Humanoid
-	local function bossPct(h)
-		local m, cur, max = h.Parent, nil, nil
+	local function bossPct(h, model)
+		local m, cur, max = model or (h and h.Parent), nil, nil
 		local function consider(name, v)
 			local n = norm(name)
 			if n == "maxhealth" or n == "maxhp" then
@@ -1688,7 +1792,10 @@ do
 				end
 			end
 		end
-		return h.MaxHealth > 0 and h.Health / h.MaxHealth * 100 or 100
+		if h then
+			return h.MaxHealth > 0 and h.Health / h.MaxHealth * 100 or 100
+		end
+		return nil
 	end
 
 	local function findBoss()
@@ -1696,7 +1803,7 @@ do
 			return bossH
 		end
 		bossAt, bossH = os.clock(), nil
-		local pats, best = splitNames(cfg.bossName), 0
+		local pats, best = splitNames(RN.boss), 0
 		for _, h in ipairs(workspace:GetDescendants()) do
 			if h:IsA("Humanoid") and h.Health > 0 and h.Parent and not Players:GetPlayerFromCharacter(h.Parent) then
 				local byName = #pats > 0 and (nameHit(h.Parent.Name, pats) or nameHit(h.DisplayName, pats))
@@ -1707,6 +1814,41 @@ do
 			end
 		end
 		return bossH
+	end
+
+	-- Sand Worm / Dragon: the boss model by name (a model directly in "Enemies"), found without a Humanoid
+	local bossModelCache, bossModelAt = nil, 0
+	local function findBossModel()
+		if bossModelCache and bossModelCache.Parent and os.clock() - bossModelAt < 3 then
+			return bossModelCache
+		end
+		bossModelAt, bossModelCache = os.clock(), nil
+		local pats = splitNames(RN.boss)
+		if #pats == 0 then
+			return nil
+		end
+		for _, d in ipairs(workspace:GetDescendants()) do
+			if d:IsA("Model") and d.Parent and d.Parent.Name == "Enemies" and nameHit(d.Name, pats) and d:FindFirstChildWhichIsA("BasePart") then
+				bossModelCache = d
+				break
+			end
+		end
+		return bossModelCache
+	end
+
+	-- (name, health %) of the boss of the selected raid
+	local function bossReading()
+		if cfg.raidSelect ~= "Colosseum" then
+			local m = findBossModel()
+			if m then
+				return m.Name, bossPct(m:FindFirstChildWhichIsA("Humanoid", true), m)
+			end
+		end
+		local h = findBoss()
+		if h then
+			return h.Parent and h.Parent.Name or "?", bossPct(h)
+		end
+		return nil
 	end
 
 	-- objects (parts/models) whose name contains one of the words; cached for 1 second
@@ -1757,8 +1899,11 @@ do
 	end
 
 	local function walkTo(hrp, hum, pos)
-		if cfg.dodgeMode == "Safe" then
+		if ((dodgeOn.raid and cfg.raidMove) or cfg.dodgeMode) == "Safe" then
 			hum:MoveTo(pos)
+			if hrp.AssemblyLinearVelocity.Magnitude < 3 and (pos - hrp.Position).Magnitude > 4 then
+				hum.Jump = true -- stuck on something: jump
+			end
 			task.wait(0.2)
 		else
 			local dir = pos - hrp.Position
@@ -1772,7 +1917,7 @@ do
 	end
 
 	-- go to the nearest zone that is still active (active(d) = false once it is done) and stay until it is done
-	local function visit(list, hrp, hum, tok, stayDist, active)
+	local function visit(list, hrp, hum, tok, stayDist, active, maxW)
 		local best, bd
 		for _, d in ipairs(list) do
 			if (not active or active(d)) and (not visited[d] or os.clock() - visited[d] > 30) then
@@ -1788,7 +1933,7 @@ do
 			return
 		end
 		local t0, arrivedAt = os.clock(), nil
-		local maxWait = tonumber(cfg.raidWait) or 20
+		local maxWait = maxW or tonumber(cfg.raidWait) or 20
 		while running and token == tok and best.Parent and hrp.Parent and hum.Health > 0 do
 			if active and not active(best) then
 				break -- this corner is finished: go to the next one right away
@@ -1801,6 +1946,7 @@ do
 				end
 			else
 				local pos = objPos(best)
+				pos = Vector3.new(pos.X, hrp.Position.Y, pos.Z) -- tall objects: stand next to them, not in the air
 				if (pos - hrp.Position).Magnitude < stayDist then
 					arrivedAt = arrivedAt or os.clock()
 					if os.clock() - arrivedAt > maxWait then
@@ -1821,9 +1967,9 @@ do
 	end
 
 	-- lava rocks: only parts at least 12 studs wide (the scan shows small decoration rocks with the same name start)
-	local function rockList()
+	local function rockList(names, minSize)
 		local out = {}
-		for _, r in ipairs(find(cfg.raidRocks)) do
+		for _, r in ipairs(find(names or RN.rocks)) do
 			local size
 			if r:IsA("Model") then
 				local _, sz = r:GetBoundingBox()
@@ -1831,7 +1977,7 @@ do
 			else
 				size = r.Size
 			end
-			if math.max(size.X, size.Z) >= 12 then
+			if math.max(size.X, size.Z) >= (minSize or 12) then
 				out[#out + 1] = r
 			end
 		end
@@ -1855,8 +2001,8 @@ do
 	end
 
 	-- one lava step; false = no rocks (the lava phase is over / not started)
-	local function lavaStep(hrp, hum, char)
-		local rocks = rockList()
+	local function lavaStep(hrp, hum, char, names, minSize)
+		local rocks = rockList(names, minSize)
 		if #rocks == 0 then
 			return false
 		end
@@ -1916,7 +2062,562 @@ do
 	end
 
 	local function zoneList()
-		return find(cfg.raidZones)
+		return find(RN.zones)
+	end
+
+	local function statueList()
+		return find(RN.statues)
+	end
+
+	-- a statue is finished when it is gone, or (the model can stay for a moment) its enemy id / highlight is gone
+	-- or it is faded out
+	local tombSeen = setmetatable({}, { __mode = "k" })
+	local function statueAlive(d)
+		if not d.Parent then
+			return false
+		end
+		local seen = tombSeen[d]
+		if not seen then
+			seen = {
+				guid = d:GetAttribute("EnemyGuid") ~= nil,
+				hl = d:FindFirstChildWhichIsA("Highlight", true) ~= nil,
+				parent = d.Parent,
+			}
+			tombSeen[d] = seen
+		end
+		if d.Parent ~= seen.parent then
+			return false
+		end
+		if seen.guid and d:GetAttribute("EnemyGuid") == nil then
+			return false
+		end
+		if seen.hl and not d:FindFirstChildWhichIsA("Highlight", true) then
+			return false
+		end
+		if d:IsA("BasePart") then
+			return d.Transparency < 0.9
+		end
+		for _, part in ipairs(d:GetDescendants()) do
+			if part:IsA("BasePart") and part.Transparency < 0.9 then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function flat(pos, hrp)
+		return Vector3.new(pos.X, hrp.Position.Y, pos.Z)
+	end
+
+	-- stay next to the nearest of the targets for as long as the phase lasts
+	local function standNear(list, hrp, hum, stayDist)
+		local best, bd
+		for _, d in ipairs(list) do
+			local dist = (flat(objPos(d), hrp) - hrp.Position).Magnitude
+			if not bd or dist < bd then
+				best, bd = d, dist
+			end
+		end
+		if not best then
+			task.wait(0.3)
+			return
+		end
+		if dodgeHit then
+			task.wait(0.1)
+		elseif bd < stayDist then
+			task.wait(0.15)
+		else
+			walkTo(hrp, hum, flat(objPos(best), hrp))
+		end
+	end
+
+	-- the stage (1-5) of a boss from its health: cuts = the health values where the next stage starts
+	local function stageNumber(pct, cuts)
+		for i, c in ipairs(cuts) do
+			if pct > c then
+				return i
+			end
+		end
+		return #cuts + 1
+	end
+	local SW_CUTS, DR_CUTS = { 70, 55, 40, 20 }, { 82, 62, 37, 17 }
+
+	local function idle()
+		raidLava = false
+		hold(false)
+		task.wait(0.4)
+	end
+
+	-- ===== zones with a bar (Thumper ring, hoard pad, ballista load zone)
+	-- A zone is active while its ring is visible (the ring fades out when the zone is finished / not needed and shows again
+	-- when it has to be redone). It is done when its fill part is as big as the ring, or when nothing changes while you stand
+	-- in it for "settle" seconds (it is then left alone for 8 seconds and the next zone is visited).
+	local zoneRec = setmetatable({}, { __mode = "k" })
+	local function zoneDone(m, ringName, fillName, hrp, settle)
+		local ring = m:FindFirstChild(ringName, true)
+		if not ring or not ring:IsA("BasePart") then
+			return true
+		end
+		local now = os.clock()
+		local rec = zoneRec[m]
+		if not rec then
+			rec = { fp = nil, at = now, since = nil, skip = 0 }
+			zoneRec[m] = rec
+		end
+		if ring.Transparency >= 0.97 then
+			rec.since, rec.fp = nil, nil
+			return true
+		end
+		local rs = math.max(ring.Size.X, ring.Size.Y, ring.Size.Z)
+		local fill = m:FindFirstChild(fillName, true)
+		local prog, ftr = 0, 0
+		if fill and fill:IsA("BasePart") then
+			ftr = fill.Transparency
+			if rs > 0 then
+				prog = math.max(fill.Size.X, fill.Size.Y, fill.Size.Z) / rs
+			end
+		end
+		if prog >= 0.97 then
+			return true
+		end
+		local fp = prog + ftr * 0.5 + ring.Transparency * 0.5
+		if not rec.fp or math.abs(fp - rec.fp) > 0.004 then
+			rec.fp, rec.at = fp, now
+		end
+		local dx, dz = hrp.Position.X - ring.Position.X, hrp.Position.Z - ring.Position.Z
+		if math.sqrt(dx * dx + dz * dz) <= rs / 2 + 3 then
+			rec.since = rec.since or now
+			if now - rec.at > settle then
+				rec.skip, rec.at = now + 8, now
+				return true
+			end
+		else
+			rec.since, rec.at = nil, now
+		end
+		return now < rec.skip
+	end
+
+	-- ===== Sand Worm (names from the Object Spy)
+	-- 1 (85%) only dodge (FillTelegraph circles + Quicksand are hazards); 2 (70%) stand inside a LeeZone (the safe side of a
+	-- shelter column); 3 (55%) fill the Thumper rings one after the other; 4 (40%) stand in a SandWormWadeRing; 5 (20%) pick
+	-- up a SandWormBoulder, then stand near the outer edge of the throw area (GuideThrowRing shows up while you carry one)
+	-- and the game throws it. The middle (the mouth) is never crossed: boulders on the other side are reached along the edge.
+	local worm = { center = nil, rt = 34, rm = 19 }
+
+	local function segDist(a, b, c)
+		local abx, abz = b.X - a.X, b.Z - a.Z
+		local len2 = abx * abx + abz * abz
+		local t = 0
+		if len2 > 0 then
+			t = math.clamp(((c.X - a.X) * abx + (c.Z - a.Z) * abz) / len2, 0, 1)
+		end
+		local px, pz = a.X + abx * t, a.Z + abz * t
+		return math.sqrt((c.X - px) ^ 2 + (c.Z - pz) ^ 2)
+	end
+
+	-- walk to target; when the straight line passes closer than minR to the center, follow the circle of radius pathR
+	local function walkAround(hrp, hum, target, center, minR, pathR)
+		local here = hrp.Position
+		if segDist(here, target, center) >= minR then
+			return walkTo(hrp, hum, target)
+		end
+		local a0 = math.atan2(here.Z - center.Z, here.X - center.X)
+		local a1 = math.atan2(target.Z - center.Z, target.X - center.X)
+		local d = (a1 - a0 + math.pi) % (2 * math.pi) - math.pi
+		local wa = a0 + math.clamp(d, -0.45, 0.45)
+		walkTo(hrp, hum, Vector3.new(center.X + math.cos(wa) * pathR, here.Y, center.Z + math.sin(wa) * pathR))
+	end
+
+	-- the Thumper the game points at has a marker and a text hanging over it (BillboardGui / Highlight)
+	local markCache = { at = 0, set = {} }
+	local function markedModels(models)
+		local now = os.clock()
+		if now - markCache.at < 0.5 then
+			return markCache.set
+		end
+		local set = {}
+		markCache.at, markCache.set = now, set
+		local function hasText(g)
+			for _, x in ipairs(g:GetDescendants()) do
+				if (x:IsA("TextLabel") or x:IsA("TextButton")) and x.Visible and cleanText(x.Text) ~= "" then
+					return true
+				end
+			end
+			return false
+		end
+		local function consider(g)
+			local a
+			if g:IsA("BillboardGui") then
+				if g.Enabled and hasText(g) then
+					a = g.Adornee or g.Parent
+				end
+			elseif g.Enabled then -- Highlight
+				a = g.Adornee or g.Parent
+			end
+			if a and a:IsA("Attachment") then
+				a = a.Parent
+			end
+			if a then
+				for _, m in ipairs(models) do
+					if a == m or a:IsDescendantOf(m) then
+						set[m] = true
+					end
+				end
+			end
+		end
+		for _, m in ipairs(models) do
+			for _, g in ipairs(m:GetDescendants()) do
+				if g:IsA("BillboardGui") or g:IsA("Highlight") then
+					consider(g)
+				end
+			end
+		end
+		local pg = localPG()
+		if pg then
+			for _, g in ipairs(pg:GetDescendants()) do
+				if g:IsA("BillboardGui") then
+					consider(g)
+				end
+			end
+		end
+		for _, g in ipairs(workspace:GetDescendants()) do
+			if g:IsA("Highlight") then
+				consider(g)
+			end
+		end
+		return set
+	end
+
+	local function thumperStep(hrp, hum)
+		local models = {}
+		for _, m in ipairs(find("Thumper")) do
+			if m:IsA("Model") and m:FindFirstChild("ThumperRing", true) then
+				models[#models + 1] = m
+			end
+		end
+		local marked = markedModels(models)
+		local anyMarked = false
+		for _, m in ipairs(models) do
+			if marked[m] then
+				anyMarked = true
+			end
+		end
+		local best, bd
+		for _, m in ipairs(models) do
+			if (not anyMarked or marked[m]) and not zoneDone(m, "ThumperRing", "ThumperFill", hrp, 5) then
+				local ring = m:FindFirstChild("ThumperRing", true)
+				local dist = (flat(ring.Position, hrp) - hrp.Position).Magnitude
+				if not bd or dist < bd then
+					best, bd = ring, dist
+				end
+			end
+		end
+		if not best then
+			return idle()
+		end
+		raidLava = false
+		hold(true)
+		local radius = math.max(best.Size.X, best.Size.Y, best.Size.Z) / 2
+		if dodgeHit then
+			task.wait(0.1)
+		elseif bd <= math.max(2.5, radius - 5) then
+			task.wait(0.15)
+		else
+			walkTo(hrp, hum, flat(best.Position, hrp))
+		end
+	end
+
+	-- State: "pick" (go to a boulder) / "throw" (stand near the edge of the throw area). The guide ring (GuideThrowRing) may show
+	-- up every round, only once, or stay visible: so a round also ends by time, and a visible ring is ignored for a while
+	-- after a forced new pick.
+	local lump = { mode = "pick", t = 0, saw = false, ignoreUntil = 0 }
+	local function lumpStep(hrp, hum)
+		raidLava = false
+		hold(true)
+		local now = os.clock()
+		local ring = find("GuideThrowRing")[1]
+		local mouth = find("GuideMouth")[1]
+		local maw = find("MaelstromMaw")[1]
+		local ringVis = ring and ring:IsA("BasePart") and ring.Transparency < 0.98
+		if ringVis then
+			worm.center = flat(ring.Position, hrp)
+			worm.rt = math.max(ring.Size.X, ring.Size.Y, ring.Size.Z) / 2
+		elseif maw and maw:IsA("BasePart") then
+			worm.center = flat(maw.Position, hrp)
+		end
+		if mouth and mouth:IsA("BasePart") then
+			worm.rm = math.max(mouth.Size.X, mouth.Size.Z) / 2
+		elseif maw and maw:IsA("BasePart") then
+			worm.rm = math.max(maw.Size.X, maw.Size.Z) / 2
+		end
+		local center = worm.center
+		if not center then
+			return idle()
+		end
+		local safeR = worm.rm + 8
+		local pathR = math.max(safeR, worm.rt - 2)
+		local here = Vector3.new(hrp.Position.X - center.X, 0, hrp.Position.Z - center.Z)
+		local out = here.Magnitude > 1 and here.Unit or Vector3.new(1, 0, 0)
+		local c3 = Vector3.new(center.X, hrp.Position.Y, center.Z)
+
+		if lump.mode == "pick" then
+			if ringVis and now > lump.ignoreUntil then
+				lump.mode, lump.t, lump.saw = "throw", now, true
+			end
+		else
+			if ringVis then
+				lump.saw = true
+			end
+			if (lump.saw and not ringVis) or now - lump.t > (lump.saw and 8 or 6) then
+				lump.mode = "pick" -- thrown (the guide went away) or it took too long
+				lump.ignoreUntil = ringVis and now + 12 or 0
+			end
+		end
+
+		if lump.mode == "throw" then
+			-- stand near the outer edge of the throw area, on the side where you are
+			local target = c3 + out * math.max(safeR, worm.rt - 3)
+			local dx, dz = target.X - hrp.Position.X, target.Z - hrp.Position.Z
+			if dodgeHit then
+				task.wait(0.1)
+			elseif math.sqrt(dx * dx + dz * dz) > 3 then
+				walkTo(hrp, hum, target)
+			else
+				task.wait(0.15)
+			end
+			return
+		end
+
+		if here.Magnitude < safeR - 2 then
+			return walkTo(hrp, hum, c3 + out * pathR) -- too close to the middle: get out first
+		end
+		local best, bs
+		for _, d in ipairs(find(RN.swBoulder)) do
+			local pp = flat(objPos(d), hrp)
+			local score = (pp - hrp.Position).Magnitude + (segDist(hrp.Position, pp, center) < safeR and 60 or 0)
+			if not bs or score < bs then
+				best, bs = d, score
+			end
+		end
+		if not best then
+			return idle()
+		end
+		local pp = flat(objPos(best), hrp)
+		if (pp - hrp.Position).Magnitude < 4 then
+			if fireproximityprompt then
+				for _, x in ipairs(best:GetDescendants()) do
+					if x:IsA("ProximityPrompt") then
+						pcall(fireproximityprompt, x)
+					end
+				end
+			end
+			task.wait(0.3)
+			lump.mode, lump.t, lump.saw = "throw", os.clock(), false
+		elseif dodgeHit then
+			task.wait(0.1)
+		else
+			walkAround(hrp, hum, pp, c3, safeR, pathR)
+		end
+	end
+
+	local function wormStep(hrp, hum, char, pct, tok)
+		local st = stageNumber(pct, SW_CUTS)
+		if st ~= 5 then
+			lump.mode, lump.saw, lump.ignoreUntil = "pick", false, 0
+		end
+		if st == 2 then
+			-- the storm is the danger: the circles are ignored while going to / standing in the shelter. The LeeZones show up a few
+			-- seconds after the shelters, so wait next to the nearest column until then (also when you are far away).
+			raidLava = true
+			hold(true)
+			local list = find(RN.swLee)
+			if #list > 0 then
+				return standNear(list, hrp, hum, 3)
+			end
+			local cols = find("ShelterColumn")
+			if #cols > 0 then
+				return standNear(cols, hrp, hum, 14)
+			end
+		elseif st == 3 then
+			return thumperStep(hrp, hum)
+		elseif st == 4 then
+			local list = find(RN.swWade)
+			if #list > 0 then
+				raidLava = false
+				hold(true)
+				return standNear(list, hrp, hum, 3)
+			end
+		elseif st == 5 then
+			return lumpStep(hrp, hum)
+		end
+		idle()
+	end
+
+	-- ===== Dragon (names from the Object Spy)
+	-- 1 (100%) DragonHoard pads until their bar is full; 2 (80%) and 4 (35%) a DragonUpdraft tube while one exists (a yellow
+	-- one first: it switches the boss skills off); boss hits are ignored while you go to / stand in a tube; 3 (60%) the
+	-- ballista LoadZones until their bar is full; 5 (15%) the ram: run along the edge of the arena
+	local function yellowish(m)
+		for _, x in ipairs(m:GetDescendants()) do
+			if x:IsA("BasePart") and x.Transparency < 0.98 then
+				local c = x.Color
+				if c.R > 0.75 and c.G > 0.55 and c.G < 0.95 and c.B < 0.55 then
+					return true
+				end
+			end
+		end
+		return false
+	end
+
+	local function tubeAlive(m)
+		if not m.Parent then
+			return false
+		end
+		local col = m:FindFirstChild("Column", true)
+		if col and col:IsA("BasePart") then
+			return col.Transparency < 0.9995
+		end
+		return true
+	end
+
+	local function tubeStep(hrp, hum)
+		local all, yellow = {}, {}
+		for _, m in ipairs(find(RN.drTube)) do
+			if tubeAlive(m) then
+				all[#all + 1] = m
+				if yellowish(m) then
+					yellow[#yellow + 1] = m
+				end
+			end
+		end
+		local list = #yellow > 0 and yellow or all
+		if #list == 0 then
+			return false
+		end
+		raidLava = true -- the boss hits (circles ...) are ignored: no pushing out of the tube
+		hold(true)
+		local best, bd
+		for _, m in ipairs(list) do
+			local dist = (flat(objPos(m), hrp) - hrp.Position).Magnitude
+			if not bd or dist < bd then
+				best, bd = m, dist
+			end
+		end
+		if bd < 5 then
+			task.wait(0.1) -- inside: stop moving
+		else
+			walkTo(hrp, hum, flat(objPos(best), hrp))
+		end
+		return true
+	end
+
+	local arena = { c = nil, r = nil, at = 0 }
+	local function fitArena(hrp)
+		local now = os.clock()
+		if arena.c and now - arena.at < 10 then
+			return arena.c, arena.r
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local ignore = {}
+		for _, x in ipairs({ hrp.Parent, workspace:FindFirstChild("VFX"), workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("Characters") }) do
+			if x then
+				ignore[#ignore + 1] = x
+			end
+		end
+		params.FilterDescendantsInstances = ignore
+		local origin = hrp.Position + Vector3.new(0, 3, 0)
+		local pts = {}
+		for i = 0, 11 do
+			local ang = i / 12 * math.pi * 2
+			local hit = workspace:Raycast(origin, Vector3.new(math.cos(ang), 0, math.sin(ang)) * 1500, params)
+			if hit and hit.Instance.CanCollide then
+				pts[#pts + 1] = Vector3.new(hit.Position.X, 0, hit.Position.Z)
+			end
+		end
+		if #pts < 6 then
+			return nil
+		end
+		local p1, p2, p3 = pts[1], pts[math.floor(#pts / 3) + 1], pts[math.floor(#pts * 2 / 3) + 1]
+		local d = 2 * (p1.X * (p2.Z - p3.Z) + p2.X * (p3.Z - p1.Z) + p3.X * (p1.Z - p2.Z))
+		if math.abs(d) < 1e-3 then
+			return nil
+		end
+		local s1, s2, s3 = p1.X ^ 2 + p1.Z ^ 2, p2.X ^ 2 + p2.Z ^ 2, p3.X ^ 2 + p3.Z ^ 2
+		local ux = (s1 * (p2.Z - p3.Z) + s2 * (p3.Z - p1.Z) + s3 * (p1.Z - p2.Z)) / d
+		local uz = (s1 * (p3.X - p2.X) + s2 * (p1.X - p3.X) + s3 * (p2.X - p1.X)) / d
+		local r = math.sqrt((p1.X - ux) ^ 2 + (p1.Z - uz) ^ 2)
+		for _, q in ipairs(pts) do
+			if math.abs(math.sqrt((q.X - ux) ^ 2 + (q.Z - uz) ^ 2) - r) > r * 0.25 then
+				return nil -- not a circle
+			end
+		end
+		arena.c, arena.r, arena.at = Vector3.new(ux, hrp.Position.Y, uz), r, now
+		return arena.c, arena.r
+	end
+
+	local function hoardList(hrp)
+		local out = {}
+		for _, d in ipairs(find(RN.drHoard)) do
+			if d:IsA("Model") and not zoneDone(d, "Pad", "Fill", hrp, 6) then
+				out[#out + 1] = d
+			end
+		end
+		return out
+	end
+	local function hoardActive(hrp)
+		return function(d)
+			return d:IsA("Model") and not zoneDone(d, "Pad", "Fill", hrp, 6)
+		end
+	end
+
+	local function dragonStep(hrp, hum, char, pct, tok)
+		local st = stageNumber(pct, DR_CUTS)
+		if st == 2 or st == 4 then
+			if tubeStep(hrp, hum) then
+				return
+			end
+		elseif st == 3 then
+			-- the load zones are visible while the ballista has to be (re)loaded
+			local zones = {}
+			for _, d in ipairs(find(RN.drLoad)) do
+				if d.Parent and not zoneDone(d.Parent, "LoadZone", "LoadFill", hrp, 4) then
+					zones[#zones + 1] = d
+				end
+			end
+			if #zones > 0 then
+				raidLava = false
+				hold(true)
+				return visit(zones, hrp, hum, tok, 6, function(d)
+					return d.Parent ~= nil and not zoneDone(d.Parent, "LoadZone", "LoadFill", hrp, 4)
+				end, 12)
+			end
+		elseif st == 5 then
+			raidLava = false
+			hold(false) -- the red lanes of the ram are still dodged
+			local c, r = fitArena(hrp)
+			if c then
+				local walkR = math.max(r - 8, r * 0.8)
+				local cur = math.atan2(hrp.Position.Z - c.Z, hrp.Position.X - c.X)
+				local wa = cur + 0.5 -- keep running around
+				if dodgeHit then
+					task.wait(0.1)
+				else
+					walkTo(hrp, hum, Vector3.new(c.X + math.cos(wa) * walkR, hrp.Position.Y, c.Z + math.sin(wa) * walkR))
+				end
+				return
+			end
+		end
+		if st <= 4 then
+			-- the gold hoards (they come back during the fight): visit the ones that are active
+			local list = hoardList(hrp)
+			if #list > 0 then
+				raidLava = false
+				hold(true)
+				return visit(list, hrp, hum, tok, 5, hoardActive(hrp), 20)
+			end
+		end
+		idle()
 	end
 
 	local function loop(tok)
@@ -1924,21 +2625,32 @@ do
 			local char = Players.LocalPlayer.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local bh = (hrp and hum and hum.Health > 0 and cfg.raidSelect == "Colosseum") and findBoss() or nil
-			if not bh then
+			local isNew = cfg.raidSelect == "Sand Worm" or cfg.raidSelect == "Dragon"
+			local alive = hrp and hum and hum.Health > 0
+			local bm = (alive and isNew) and findBossModel() or nil
+			local bh = (alive and not isNew and cfg.raidSelect == "Colosseum") and findBoss() or nil
+			local pct = nil
+			if bm then
+				pct = bossPct(bm:FindFirstChildWhichIsA("Humanoid", true), bm)
+			end
+			if not bh and not (bm and pct) then
 				raidLava = false
 				hold(false)
 				task.wait(0.6)
 			else
-				local pct = bossPct(bh)
-				if cfg.raidPhase == "Corners" then
-					pct = 70
-				elseif cfg.raidPhase == "Lava" then
-					pct = 20
+				if bh then
+					pct = bossPct(bh)
 				end
+				if cfg.raidSelect == "Sand Worm" then
+					wormStep(hrp, hum, char, pct, tok)
+				elseif cfg.raidSelect == "Dragon" then
+					dragonStep(hrp, hum, char, pct, tok)
+				else
 				local shrineOn = #shrines() > 0
-				local zonesOn = cfg.raidPhase == "Corners" or (cfg.raidPhase == "Auto" and shrineOn and pct > 26)
+				local zonesOn = shrineOn and pct > 26
 				local zones = zonesOn and zoneList() or nil
+				local statuesOn = not zonesOn and pct <= 52 and pct > 26
+				local statues = statuesOn and statueList() or nil
 				if pct <= 26 and #rockList() > 0 then
 					raidLava = true
 					hold(true)
@@ -1949,15 +2661,27 @@ do
 					visit(zones, hrp, hum, tok, 4, shrineOn and function(d)
 						return shrineNear(objPos(d))
 					end or nil)
+				elseif statues and #statues > 0 then
+					raidLava = false
+					hold(true)
+					visit(statues, hrp, hum, tok, 10, statueAlive)
 				else
 					raidLava = false
 					hold(false)
 					task.wait(0.4)
 				end
+				end
 			end
 		end
 		raidLava = false
 		hold(false)
+	end
+
+	local function jumpTap(hum)
+		hum.Jump = true
+		pcall(function()
+			hum:ChangeState(Enum.HumanoidStateType.Jumping)
+		end)
 	end
 
 	function RAID.set(on)
@@ -1968,6 +2692,21 @@ do
 			running, token = true, {}
 			setDodge("raid", true)
 			task.spawn(loop, token)
+			local tk = token
+			task.spawn(function()
+				-- Safe mode = run and jump: keep jumping while Auto Raid is on
+				while running and token == tk do
+					local char = Players.LocalPlayer.Character
+					local h = char and char:FindFirstChildOfClass("Humanoid")
+					if h and h.Health > 0 and ((dodgeOn.raid and cfg.raidMove) or cfg.dodgeMode) == "Safe" then
+						local hs = h:GetState()
+						if hs ~= Enum.HumanoidStateType.Freefall and hs ~= Enum.HumanoidStateType.Jumping and hs ~= Enum.HumanoidStateType.Dead then
+							jumpTap(h)
+						end
+					end
+					task.wait(0.4)
+				end
+			end)
 		else
 			running, token = false, nil
 			setDodge("raid", false)
@@ -1980,48 +2719,192 @@ do
 		return running
 	end
 
-	function RAID.status()
-		local h = findBoss()
-		if not h then
-			return "Boss not found"
+	-- Auto escape sand: while the "MASH! JUMP!" screen of the sand trap is up, spam the jump key until it is gone
+	local esc = { token = nil, label = nil, scanAt = 0 }
+	local function sandTrapUp()
+		local l = esc.label
+		if l and l.Parent and isShown(l) then
+			return true
 		end
-		local pct = math.floor(bossPct(h) + 0.5)
-		return ("%s %d%% | corner markers %d | shrines %d | rocks %d"):format(
-			h.Parent and h.Parent.Name or "?", pct, #find(cfg.raidZones), #shrines(), #rockList()
-		)
-	end
-
-	-- model/part names near you, nearest first (to find the real zone / statue / rock names)
-	function RAID.nearby(radius)
-		local char = Players.LocalPlayer.Character
-		local hrp = char and char:FindFirstChild("HumanoidRootPart")
-		if not hrp then
-			return nil
+		esc.label = nil
+		if os.clock() - esc.scanAt < 0.5 then
+			return false
 		end
-		local best = {}
-		for _, d in ipairs(workspace:GetDescendants()) do
-			if (d:IsA("Model") or d:IsA("BasePart")) and not d:IsA("Terrain") and d.Name ~= "HumanoidRootPart" then
-				local m = d:IsA("Model") and d or d:FindFirstAncestorOfClass("Model")
-				if not (m and Players:GetPlayerFromCharacter(m)) and not d:IsA("Humanoid") then
-					local dist = (objPos(d) - hrp.Position).Magnitude
-					if dist <= radius and (not best[d.Name] or dist < best[d.Name]) then
-						best[d.Name] = dist
-					end
+		esc.scanAt = os.clock()
+		local pg = localPG()
+		if not pg then
+			return false
+		end
+		for _, d in ipairs(pg:GetDescendants()) do
+			if d:IsA("TextLabel") and d.Text ~= "" and isShown(d) then
+				local t = cleanText(d.Text):lower()
+				if t:find("mash", 1, true) or t == "jump!" then
+					esc.label = d
+					return true
 				end
 			end
 		end
-		local list = {}
-		for n, dist in pairs(best) do
-			list[#list + 1] = { n = n, d = dist }
+		return false
+	end
+	function RAID.escapeSet(v)
+		if not v then
+			esc.token = nil
+			return
 		end
-		table.sort(list, function(a, b)
-			return a.d < b.d
+		if esc.token then
+			return
+		end
+		local tk = {}
+		esc.token = tk
+		task.spawn(function()
+			while esc.token == tk do
+				if sandTrapUp() then
+					local char = Players.LocalPlayer.Character
+					local h = char and char:FindFirstChildOfClass("Humanoid")
+					if h and h.Health > 0 then
+						jumpTap(h)
+						pcall(function()
+							local vim = game:GetService("VirtualInputManager")
+							vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+							task.wait(0.02)
+							vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+						end)
+					end
+					task.wait(0.03)
+				else
+					task.wait(0.15)
+				end
+			end
 		end)
+	end
+
+	function RAID.status()
+		local bname, p = bossReading()
+		if not bname then
+			return "Boss not found"
+		end
+		if not p then
+			return bname .. ": health % not readable"
+		end
+		local pct = math.floor(p + 0.5)
+		if cfg.raidSelect == "Sand Worm" then
+			return ("%s %d%% | stage %d | lee zones %d | thumpers %d | wade rings %d | boulders %d"):format(
+				bname, pct, stageNumber(pct, SW_CUTS), #find(RN.swLee), #find("Thumper"), #find(RN.swWade), #find(RN.swBoulder)
+			)
+		elseif cfg.raidSelect == "Dragon" then
+			return ("%s %d%% | stage %d | hoards %d | tubes %d | load zones %d"):format(
+				bname, pct, stageNumber(pct, DR_CUTS), #find(RN.drHoard), #find(RN.drTube), #find(RN.drLoad)
+			)
+		end
+		return ("%s %d%% | corner markers %d | shrines %d | rocks %d | statues %d"):format(
+			bname, pct, #find(RN.zones), #shrines(), #rockList(), #statueList()
+		)
+	end
+
+	-- Object Spy: logs every NEW object (name, class, size, color, boss health when it first showed up). Turn it on at the
+	-- start of a raid, then copy the log: the telegraphs / quicksand / pillars show up with their real names.
+	local OSPY = { on = false, conn = nil, list = {}, seen = {}, t0 = 0 }
+	local function spyDescribe(d)
+		local bits = { d.ClassName }
+		local function r(x)
+			return math.floor(x + 0.5)
+		end
+		if d:IsA("BasePart") then
+			bits[#bits + 1] = r(d.Size.X) .. "x" .. r(d.Size.Y) .. "x" .. r(d.Size.Z)
+			local c = d.Color
+			bits[#bits + 1] = ("rgb %d,%d,%d"):format(r(c.R * 255), r(c.G * 255), r(c.B * 255))
+			bits[#bits + 1] = d.Material.Name
+			bits[#bits + 1] = ("transp %.2f"):format(d.Transparency)
+		elseif d:IsA("Decal") or d:IsA("Texture") then
+			local c = d.Color3
+			bits[#bits + 1] = ("rgb %d,%d,%d"):format(r(c.R * 255), r(c.G * 255), r(c.B * 255))
+			bits[#bits + 1] = ("transp %.2f"):format(d.Transparency)
+		elseif d:IsA("Model") then
+			local ok, _, sz = pcall(function()
+				return d:GetBoundingBox()
+			end)
+			if ok and sz then
+				bits[#bits + 1] = r(sz.X) .. "x" .. r(sz.Y) .. "x" .. r(sz.Z)
+			end
+		end
+		return table.concat(bits, " | ")
+	end
+	local function spyAdded(d)
+		if not OSPY.on or d:IsA("Terrain") then
+			return
+		end
+		if not (d:IsA("BasePart") or d:IsA("Model") or d:IsA("Decal") or d:IsA("Texture")) then
+			return
+		end
+		local key = d.Name .. "|" .. d.ClassName .. "|" .. (d.Parent and d.Parent.Name or "?")
+		local e = OSPY.seen[key]
+		if e then
+			e.n = e.n + 1
+			return
+		end
+		if #OSPY.list >= 400 then
+			return
+		end
+		task.defer(function()
+			if not OSPY.on or not d.Parent then
+				return
+			end
+			local m = d:IsA("Model") and d or d:FindFirstAncestorOfClass("Model")
+			if m and (Players:GetPlayerFromCharacter(m) or m:FindFirstChildOfClass("Humanoid")) then
+				return -- players and enemies (their body parts)
+			end
+			local full = "." .. d:GetFullName() .. "."
+			for _, pl in ipairs(Players:GetPlayers()) do
+				if full:find("." .. pl.Name .. ".", 1, true) then
+					return
+				end
+			end
+			if OSPY.seen[key] then
+				OSPY.seen[key].n = OSPY.seen[key].n + 1
+				return
+			end
+			local okp, pct = pcall(function()
+				local _, p = bossReading()
+				return p and math.floor(p + 0.5)
+			end)
+			local entry = {
+				n = 1,
+				head = ("[+%ds %s] %s | %s | %s"):format(
+					math.floor(os.clock() - OSPY.t0),
+					(okp and pct) and (pct .. "%") or "?%",
+					d.Name,
+					spyDescribe(d),
+					(d:GetFullName():gsub("^Workspace%.", ""))
+				),
+			}
+			OSPY.seen[key] = entry
+			OSPY.list[#OSPY.list + 1] = entry
+		end)
+	end
+	function RAID.spySet(on)
+		if on then
+			if OSPY.on then
+				return
+			end
+			OSPY.on, OSPY.t0 = true, os.clock()
+			OSPY.conn = workspace.DescendantAdded:Connect(spyAdded)
+		else
+			OSPY.on = false
+			if OSPY.conn then
+				OSPY.conn:Disconnect()
+				OSPY.conn = nil
+			end
+		end
+	end
+	function RAID.spyLines()
 		local out = {}
-		for i = 1, math.min(#list, 14) do
-			out[i] = list[i].n
+		for i, e in ipairs(OSPY.list) do
+			out[i] = e.head .. (e.n > 1 and ("  x" .. e.n) or "")
 		end
 		return out
+	end
+	function RAID.spyClear()
+		OSPY.list, OSPY.seen, OSPY.t0 = {}, {}, os.clock()
 	end
 end
 
@@ -2471,7 +3354,7 @@ end
 
 -- reg: setting key -> menu control, tog: toggle name -> menu control, on: current state of the runtime toggles
 local reg, tog = {}, {}
-local on = { autoJoin = false, autoCard = false, autoBubble = false, autoRift = false, autoFarm = false, autoDodge = false, bossDodge = false, autoRaid = false }
+local on = { autoJoin = false, autoCard = false, autoBubble = false, autoRift = false, autoFarm = false, autoDodge = false, bossDodge = false, autoRaid = false, escapeSand = false, claimDaily = false, claimAch = false, claimEventQuest = false, claimEventPass = false }
 local SKIP = { pressMethod = true }
 local function snapshot()
 	local copy = {}
@@ -2571,7 +3454,12 @@ local function spyWatched(inst)
 		return false, path
 	end
 	local low = path:lower()
-	return (low:find("queue", 1, true) or low:find("worldselection", 1, true) or low:find("raid", 1, true) or low:find("dragon", 1, true)) and true or false, path
+	for _, k in ipairs({ "queue", "worldselection", "raid", "dragon", "quest", "achiev", "pass", "claim", "reward", "daily", "event", "festive" }) do
+		if low:find(k, 1, true) then
+			return true, path
+		end
+	end
+	return false, path
 end
 
 local function spyInstall()
@@ -2766,6 +3654,12 @@ reg.map = S1.CreateDropdown({
 	save()
 end)
 
+local SE = Page.CreateSection("EVENT")
+reg.event = SE.CreateDropdown({ Title = "Event", List = { "None", "Festive", "Halloween" }, Default = cfg.event }, function(v)
+	cfg.event = v
+	save()
+end)
+
 local SR = Page.CreateSection("RAID")
 reg.raid = SR.CreateDropdown({ Title = "Raid", List = RAID_NAMES, Default = cfg.raid }, function(v)
 	cfg.raid = v
@@ -2779,60 +3673,6 @@ reg.raidMode = SR.CreateDropdown({ Title = "Mode", List = { "Solo", "Duo", "Trio
 	cfg.raidMode = v
 	save()
 end)
-reg.raidCustom = SR.CreateBox({ Title = "Custom raid id (optional)", Default = tostring(cfg.raidCustom or "") }, function(v)
-	cfg.raidCustom = tostring(v or "")
-	save()
-end)
-SR.CreateLabel({ Title = "Empty = built-in id. Paste the id from Raid Spy here if Dragon Colosseum fails." })
-
-local SSp = Page.CreateSection("RAID SPY")
-tog.raidSpy = SSp.CreateToggle({ Title = "Raid Spy", Desc = "ON, then pick the raid by hand in the game menu", Default = false }, function(v)
-	local ok, err = SPY.set(v and true or false)
-	if not ok then
-		noti("Raid Spy", err, 5)
-		pcall(tog.raidSpy.SetValue, false)
-		return
-	end
-	noti("Raid Spy", v and "ON - now pick the Dragon raid in the game menu" or "OFF", 4)
-end)
-SSp.CreateButton({ Title = "Show last calls" }, function()
-	if #SPY.log == 0 then
-		noti("Raid Spy", "Nothing logged yet", 3)
-		return
-	end
-	local from = math.max(1, #SPY.log - 3)
-	noti("Raid Spy", table.concat(SPY.log, "\n", from, #SPY.log), 12)
-end)
-SSp.CreateButton({ Title = "Copy full log" }, function()
-	local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
-	if #SPY.log == 0 then
-		noti("Raid Spy", "Log is empty", 3)
-	elseif copy and pcall(copy, SPY.text()) then
-		noti("Raid Spy", "Copied " .. #SPY.log .. " lines", 3)
-	else
-		noti("Raid Spy", "No clipboard - see the executor console (F9)", 5)
-	end
-end)
-SSp.CreateButton({ Title = "Clear log" }, function()
-	SPY.log, SPY.found = {}, {}
-	noti("Raid Spy", "Cleared", 2)
-end)
-SSp.CreateButton({ Title = "Find 'dragon' names" }, function()
-	local list = SPY.find("dragon")
-	if #list == 0 then
-		noti("Raid Spy", "No 'dragon' names in this place", 4)
-	else
-		local text = table.concat(list, "\n")
-		print("[Spy] dragon names:\n" .. text)
-		local copy = setclipboard or toclipboard or (syn and syn.write_clipboard)
-		if copy then
-			pcall(copy, text)
-		end
-		noti("Raid Spy", table.concat(list, " | "):sub(1, 220), 10)
-	end
-end)
-SSp.CreateLabel({ Title = "Look for SelectRaid in the log: its 2nd value is the raid id." })
-
 local SD = Page.CreateSection("DUNGEON")
 -- floors available to this account (GetFloorLimit = highest unlocked floor)
 local floorNames = { "None", "1" }
@@ -2871,7 +3711,9 @@ end
 
 S2.CreateButton({ Title = "Join Now" }, function()
 	local ok, msg = joinSelected()
-	notify(ok, msg)
+	if msg then
+		notify(ok, msg)
+	end
 end)
 S2.CreateButton({ Title = "Leave Queue" }, function()
 	local left = leaveQueue()
@@ -2887,7 +3729,9 @@ tog.autoJoin = S2.CreateToggle({ Title = "Auto Join", Desc = "Retries every 20s;
 		task.spawn(function()
 			while auto do
 				local ok, msg = joinSelected()
-				notify(ok, msg)
+				if msg then
+					notify(ok, msg)
+				end
 				task.wait(ok and 120 or 20)
 			end
 		end)
@@ -2985,14 +3829,6 @@ do
 		cfg.dodgeRed = v and true or false
 		save()
 	end)
-	reg.bossName = SDg.CreateBox({ Title = "Boss names (comma separated)", Default = cfg.bossName }, function(v)
-		cfg.bossName = tostring(v or "")
-		save()
-	end)
-	reg.dodgePatterns = SDg.CreateBox({ Title = "Hit zone names", Default = cfg.dodgePatterns }, function(v)
-		cfg.dodgePatterns = tostring(v or "")
-		save()
-	end)
 	reg.dodgeMode = SDg.CreateDropdown({ Title = "Dodge mode", List = { "Safe", "Tween" }, Default = cfg.dodgeMode }, function(v)
 		cfg.dodgeMode = v
 		save()
@@ -3005,28 +3841,6 @@ do
 		cfg.dodgeMargin = v
 		save()
 	end)
-	SDg.CreateButton({ Title = "Show nearby flat parts" }, function()
-		local names = nearbyFlat(80)
-		if not names then
-			noti("Dodge", "Character not found", 3)
-		elseif #names == 0 then
-			noti("Dodge", "No flat parts within 80 studs", 4)
-		else
-			noti("Dodge", table.concat(names, " | "), 8)
-		end
-	end)
-	SDg.CreateButton({ Title = "Show nearby enemies" }, function()
-		local names = nearbyEnemies(300)
-		if not names then
-			noti("Dodge", "Character not found", 3)
-		elseif #names == 0 then
-			noti("Dodge", "No enemies within 300 studs", 4)
-		else
-			noti("Dodge", table.concat(names, " | ") .. (bossExists() and "  (boss found)" or "  (no boss matched)"), 8)
-		end
-	end)
-	SDg.CreateLabel({ Title = "Stand next to a hit circle, press 'Show nearby flat parts', then put its name in Hit zone names." })
-	SDg.CreateLabel({ Title = "Names are comma separated, e.g. Telegraph,AOE." })
 end
 
 local PageC = Main.CreatePage({ Page_Name = "Campaign", Page_Title = "Campaign" })
@@ -3095,19 +3909,6 @@ reg.afterDelay = SA.CreateSlider({ Title = "Delay (seconds)", Min = 0, Max = 30,
 	cfg.afterDelay = v
 	save()
 end)
-SA.CreateButton({ Title = "Show result buttons" }, function()
-	local kind, e = scanEnd()
-	if kind == "result" then
-		noti("Result screen", "Again: " .. buttonLabel(e.again) .. " | Lobby: " .. buttonLabel(e.lobby), 6)
-	elseif kind == "defeat" then
-		noti("Result screen", "Death screen: " .. buttonLabel(e.giveUp), 4)
-	elseif kind == "continue" then
-		noti("Result screen", "Click-to-continue screen", 4)
-	else
-		noti("Result screen", "Not on screen", 3)
-	end
-end)
-SA.CreateLabel({ Title = "Skips Victory/Defeat screens, then presses Again or Lobby." })
 SA.CreateLabel({ Title = "Keep the menu hidden: it clicks the middle of the screen." })
 
 
@@ -3119,13 +3920,17 @@ do
 		RAID.set(v)
 		UI.CreateNoti({ Title = "Auto Raid", Desc = v and ("ON - " .. tostring(cfg.raidSelect)) or "OFF", ShowTime = 2 })
 	end)
-	reg.raidSelect = SRa.CreateDropdown({ Title = "Raid", List = { "Colosseum" }, Default = cfg.raidSelect }, function(v)
+	reg.raidSelect = SRa.CreateDropdown({ Title = "Raid", List = { "Colosseum", "Sand Worm", "Dragon" }, Default = cfg.raidSelect }, function(v)
 		cfg.raidSelect = v
 		save()
 	end)
-	reg.raidPhase = SRa.CreateDropdown({ Title = "Phase", List = { "Auto", "Corners", "Lava" }, Default = cfg.raidPhase }, function(v)
-		cfg.raidPhase = v
+	reg.raidMove = SRa.CreateDropdown({ Title = "Move mode", List = { "Safe", "Tween" }, Default = tostring(cfg.raidMove or "Tween") }, function(v)
+		cfg.raidMove = v
 		save()
+	end)
+	tog.escapeSand = SRa.CreateToggle({ Title = "Auto escape sand", Desc = "Spams jump while the MASH! JUMP! screen is up", Default = false }, function(v)
+		on.escapeSand = v and true or false
+		RAID.escapeSet(v and true or false)
 	end)
 	reg.raidDiscard = SRa.CreateToggle({ Title = "Discard", Desc = "On: choose Discard on the reward screen. Off: choose the ticket (claim)", Default = cfg.raidDiscard }, function(v)
 		cfg.raidDiscard = v and true or false
@@ -3135,26 +3940,105 @@ do
 		cfg.raidWait = v
 		save()
 	end)
-	reg.raidZones = SRa.CreateBox({ Title = "75% corner marker names", Default = cfg.raidZones }, function(v)
-		cfg.raidZones = tostring(v or "")
-		save()
-	end)
-	reg.raidRocks = SRa.CreateBox({ Title = "25% lava rock names", Default = cfg.raidRocks }, function(v)
-		cfg.raidRocks = tostring(v or "")
-		save()
-	end)
 	SRa.CreateButton({ Title = "Show raid status" }, function()
 		noti("Raid", RAID.status(), 6)
 	end)
-	SRa.CreateButton({ Title = "Show nearby objects" }, function()
-		local names = RAID.nearby(120)
-		if not names then
-			noti("Raid", "Character not found", 3)
-		else
-			noti("Raid", table.concat(names, " | "), 10)
+end
+
+do
+	local PageG = Main.CreatePage({ Page_Name = "Game Settings", Page_Title = "Game Settings" })
+	local SG = PageG.CreateSection("CLAIM")
+
+	-- The "Claim" buttons of the game's own menus are pressed (the game then sends its own remote). Templates, locked rows
+	-- and the premium rewards are skipped; the old "Quests [New]" copy is skipped too.
+	local function claimButtons(kind)
+		local pg = game:GetService("Players").LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		local list, all = {}, nil
+		if not pg then
+			return list
 		end
-	end)
-	SRa.CreateLabel({ Title = "Boss names: Farm Setting > Boss names (Zombie King = Colosseum, Sand Worm). Empty = the boss with the most health." })
+		for _, b in ipairs(pg:GetDescendants()) do
+			if b:IsA("GuiButton") then
+				local nm = b.Name:lower()
+				if nm == "claim" or nm == "claimbutton" or nm == "claimall" then
+					local low = b:GetFullName():lower()
+					if not (low:find("template", 1, true) or low:find("locked", 1, true) or low:find("[new]", 1, true) or low:find("premiumreward", 1, true)) then
+						local ok = false
+						if kind == "daily" then
+							ok = low:find(".frames.quests.", 1, true) and low:find(".daily quests.holder.", 1, true)
+								and not (low:find(".questcompleted.", 1, true) or low:find(".questuncomplete", 1, true))
+						elseif kind == "achievements" then
+							ok = low:find(".frames.quests.", 1, true) and low:find(".achievements.", 1, true)
+						elseif kind == "eventquest" then
+							ok = low:find("%.frames%.[%w_]*event%.") and (low:find(".eventpage.", 1, true) or low:find(".dailypage.", 1, true))
+						elseif kind == "eventpass" then
+							ok = low:find("%.frames%.[%w_]*event%.") and low:find(".passpage.", 1, true)
+						end
+						if ok then
+							if nm == "claimall" then
+								all = all or b
+							else
+								list[#list + 1] = b
+							end
+						end
+					end
+				end
+			end
+		end
+		if all and all.Visible and (kind == "achievements" or kind == "eventpass") then
+			return { all }
+		end
+		return list
+	end
+
+	local tokens = {}
+	local function runClaim(key, kind, title)
+		local tok = {}
+		tokens[key] = tok
+		task.spawn(function()
+			local last = -1
+			while tokens[key] == tok do
+				local pressed = 0
+				for _, b in ipairs(claimButtons(kind)) do
+					if tokens[key] ~= tok or pressed >= 40 then
+						break
+					end
+					local row = b.Parent
+					local rowHidden = row and row:IsA("GuiObject") and not row.Visible and b.Name:lower() ~= "claimall"
+					if b.Parent and b.Visible and not rowHidden then
+						if pressRaw(b) then
+							pressed += 1
+						end
+						task.wait(0.12)
+					end
+				end
+				if pressed > 0 and pressed ~= last then
+					noti(title, ("Pressed %d claim button(s)"):format(pressed), 3)
+				end
+				last = pressed
+				for _ = 1, 60 do
+					if tokens[key] ~= tok then
+						return
+					end
+					task.wait(0.5)
+				end
+			end
+		end)
+	end
+	local function claimToggle(key, kind, title)
+		tog[key] = SG.CreateToggle({ Title = title, Desc = "Claims every 30 s while on", Default = false }, function(v)
+			on[key] = v and true or false
+			if v then
+				runClaim(key, kind, title)
+			else
+				tokens[key] = nil
+			end
+		end)
+	end
+	claimToggle("claimDaily", "daily", "Claim daily quest")
+	claimToggle("claimAch", "achievements", "Claim achievements")
+	claimToggle("claimEventQuest", "eventquest", "Claim event quest")
+	claimToggle("claimEventPass", "eventpass", "Claim event pass")
 end
 
 local PageS = Main.CreatePage({ Page_Name = "Settings", Page_Title = "Settings" })
@@ -3269,7 +4153,7 @@ if autoName ~= "" and store.configs[autoName] then
 	end)
 end
 
-UI.CreateNoti({ Title = "Final Swarm v33", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
+UI.CreateNoti({ Title = "Final Swarm v1.03", Desc = "Menu ready. Pick a mode, then Join Now.", ShowTime = 5 })
 
 -- Auto Minimize: hide the window like the "-" button does (the X logo stays and reopens it)
 if cfg.autoMinimize then
