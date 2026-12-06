@@ -21,6 +21,7 @@ local games = {
 	[0] = "TFfA.lua", -- Trow food for animals 120219252362013
 	[96090480302630] = "Fps.lua", -- Fpv warfare
 	[89677538378128] = "Fps.lua", -- Rush
+	[111699895717277] = "Fps.lua", -- warpath beta
 }
 
 
