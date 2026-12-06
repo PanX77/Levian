@@ -239,7 +239,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     local Window = LevianUI.CreateMain({
         Title = "Levian Hub",
-        Desc = " | Rivals",
+        Desc = " | All FPS",
     })
 
     local function notify(title, content, duration)
@@ -2174,7 +2174,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local SESSION_DIR = "Levian Hub"
     local SESSION_FILE = SESSION_DIR .. "/rivals_session.json"
     local canSessionFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-    local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://levianstore.my.id/Rivals.lua"))()' -- ganti jika URL script berbeda
+    local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://levianstore.my.id/Fps.lua"))()' -- ganti jika URL script berbeda
     local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
     local autoExecQueued = false
 
@@ -2779,7 +2779,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     end)
 
     logEvent( "Levian Hub | All FPS loaded", zerohub.Version)
-    notify("Levian Hub", "All Fps loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
+    notify("Levian Hub", "All FPS loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
 
     if zerohub.Toggles.AutoMinimize then
         task.delay(1, function()
