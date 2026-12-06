@@ -17,6 +17,7 @@ local games = {
 	[18126510175] = "Rivals.lua", -- Rivals (mobile)
 	[129604661913557] = "Rivals.lua", -- Rivals (One for all)
 	[117398147513099] = "Rivals.lua", -- Rivals (Match)
+	[133215910299950] = "Rivals.lua", --Rivals (Gun Game)
 	[0] = "TFfA.lua", -- Trow food for animals 120219252362013
 }
 
