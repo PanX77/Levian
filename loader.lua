@@ -22,7 +22,8 @@ local games = {
 	[96090480302630] = "Fps.lua", -- Fpv warfare
 	[89677538378128] = "Fps.lua", -- Rush
 	[111699895717277] = "Fps.lua", -- warpath beta
-	[95981873281930] = "Fps", --Fearless Contract
+	[95981873281930] = "Fps.lua", --Fearless Contract
+	[126053292546368] = "Fps.lua", --Fearless Contract
 }
 
 
