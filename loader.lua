@@ -24,6 +24,7 @@ local games = {
 	[111699895717277] = "Fps.lua", -- warpath beta
 	[95981873281930] = "Fps.lua", --Fearless Contract
 	[126053292546368] = "Fps.lua", --Fearless Contract
+	[131088854031226] = "Fps.lua", --Fearless Contract kasbah
 }
 
 
