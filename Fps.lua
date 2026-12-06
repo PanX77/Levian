@@ -2778,8 +2778,8 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
     end)
 
-    logEvent( "Levian Hub | Rivals loaded", zerohub.Version)
-    notify("Levian Hub", "Rivals loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
+    logEvent( "Levian Hub | All FPS loaded", zerohub.Version)
+    notify("Levian Hub", "All Fps loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
 
     if zerohub.Toggles.AutoMinimize then
         task.delay(1, function()
