@@ -27,6 +27,7 @@ local games = {
 	[131088854031226] = "Fps.lua", --Fearless Contract kasbah
 	[91808132832703] = "Fps.lua", --Fearless Contract Bind
 	[108525579874146] = "Fps.lua", --Fearless Contract Ascent
+	[83618065917332] = "Fps.lua", --Fearless Contract Lotus
 }
 
 
