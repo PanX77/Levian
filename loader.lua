@@ -30,6 +30,11 @@ local games = {
 	[83618065917332] = "Fps.lua", --Fearless Contract Lotus
 	[286090429] = "Fps.lua", -- Arsensal
 	[78884249003161] = "Fps.lua", -- Voxel wars
+	[112087763192016] = "Fps.lua", -- Deaggle arena rank
+	[84556640895285] = "Fps.lua", -- lobby
+	[94334870778766] = "Fps.lua", -- event
+	[136950553817177] = "Fps.lua", -- trade
+	[0] = "Fps.lua", -- rank duo
 }
 
 
