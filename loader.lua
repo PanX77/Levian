@@ -29,6 +29,7 @@ local games = {
 	[108525579874146] = "Fps.lua", --Fearless Contract Ascent
 	[83618065917332] = "Fps.lua", --Fearless Contract Lotus
 	[286090429] = "Fps.lua", -- Arsensal
+	[78884249003161] = "Fps.lua", -- Voxel wars
 }
 
 
