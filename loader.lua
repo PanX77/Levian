@@ -18,6 +18,7 @@ local games = {
 	[129604661913557] = "Rivals.lua", -- Rivals (free for all)
 	[117398147513099] = "Rivals.lua", -- Rivals (Match)
 	[133215910299950] = "Rivals.lua", --Rivals (Gun Game)
+	[71874690745115] = "Rivals.lua", -- Rival deathmatch
 	[0] = "TFfA.lua", -- Trow food for animals 120219252362013
 	[96090480302630] = "Fps.lua", -- Fpv warfare
 	[89677538378128] = "Fps.lua", -- Rush
