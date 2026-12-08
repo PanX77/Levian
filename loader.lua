@@ -35,6 +35,7 @@ local games = {
 	[94334870778766] = "Fps.lua", -- event
 	[136950553817177] = "Fps.lua", -- trade
 	[117053054741464] = "Fps.lua", -- rank duo
+	[112087763192016] = "Fps.lua", -- rank duo2
 }
 
 
