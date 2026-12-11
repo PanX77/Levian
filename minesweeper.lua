@@ -171,7 +171,6 @@ local function setLabel(l, text)
 end
 
 local function push(line)
-	print("[MS] " .. line)
 end
 
 local function findFlagToken()
