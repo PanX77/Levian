@@ -14,6 +14,25 @@ local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local LP = Players.LocalPlayer
+-- Anti AFK (selalu aktif)
+do
+	LP.Idled:Connect(function()
+		local ok = pcall(function()
+			local vu = game:GetService("VirtualUser")
+			vu:CaptureController()
+			vu:ClickButton2(Vector2.new(0, 0))
+		end)
+		if not ok then
+			-- cadangan kalau executor tidak punya VirtualUser
+			pcall(function()
+				local vim = game:GetService("VirtualInputManager")
+				vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+				task.wait(0.1)
+				vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+			end)
+		end
+	end)
+end
 
 local F = {
 	Run = false,
