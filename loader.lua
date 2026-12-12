@@ -18,7 +18,7 @@ local games = {
 	[129604661913557] = "Rivals.lua", -- Rivals (free for all)
 	[117398147513099] = "Rivals.lua", -- Rivals (Match)
 	[133215910299950] = "Rivals.lua", --Rivals (Gun Game)
-	[71874690745115] = "Rivals.lua", -- Rival deathmatch
+	[71874690745115] = "Rivals.lua", -- Rival (deathmatch)
 	[0] = "TFfA.lua", -- Trow food for animals 120219252362013
 	[96090480302630] = "Fps.lua", -- Fpv warfare
 	[89677538378128] = "Fps.lua", -- Rush
@@ -30,17 +30,19 @@ local games = {
 	[108525579874146] = "Fps.lua", --Fearless Contract Ascent
 	[83618065917332] = "Fps.lua", --Fearless Contract Lotus
 	[85553143680843] = "Fps.lua", --Fearless Contract Game Mega
-	[286090429] = "Fps.lua", -- Arsensal
+	[286090429] = "Fps.lua", -- Arsensal main
 	[79137385850056] = "Fps.lua", -- Arsensal 32 Player Chaos
+	[112464274410705] = "Fps.lua", -- Arsenal Clown Infection
 	[78884249003161] = "Fps.lua", -- Voxel wars
 	[112087763192016] = "Fps.lua", -- Deaggle arena rank
-	[84556640895285] = "Fps.lua", -- lobby
-	[94334870778766] = "Fps.lua", -- event
-	[136950553817177] = "Fps.lua", -- trade
-	[117053054741464] = "Fps.lua", -- rank duo
-	[112087763192016] = "Fps.lua", -- rank duo2
+	[84556640895285] = "Fps.lua", --  Deaggle arena lobby
+	[94334870778766] = "Fps.lua", --  Deaggle arena event
+	[136950553817177] = "Fps.lua", --  Deaggle arena trade
+	[117053054741464] = "Fps.lua", --  Deaggle arena rank duo
+	[112087763192016] = "Fps.lua", --  Deaggle arena rank duo2
 	[81748781442029] = "Fps.lua", -- warfare
 	[108428559529058] = "Fps.lua", -- hypershot duels
+	[108533757090220] = "GTD.lua", -- Garden Tower Defense
 }
 
 
