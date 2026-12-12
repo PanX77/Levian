@@ -9,9 +9,9 @@
 
 ---------------------------------------------------------------- KONFIGURASI
 local UI_URL       = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
-local DISCORD_LINK = "https://discord.gg/GANTI_LINK_DISCORD"
+local DISCORD_LINK = "https://discord.gg/Mc2YpMT2cF"
 local LOBBY_ID     = 108533757090220
-local SCRIPT_URL   = ""   
+local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/GTD.lua"   
 
 ---------------------------------------------------------------- SERVICES
 local Players         = game:GetService("Players")
