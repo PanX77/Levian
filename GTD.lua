@@ -1,0 +1,1364 @@
+--[[
+    Levian Hub - Tower Defense (universal + Spy bawaan)
+    UI  : LevianUI.lua
+    Cara kerja: tab "Spy" menangkap remote game (FireServer/InvokeServer).
+    Tiap aksi (Claim, Summon, Join, Next, Place, Upgrade, dst) cukup di-"Learn"
+    sekali -> script mengingat remote + argumennya, lalu semua toggle memakainya.
+    Kalau belum di-learn, script mencoba menekan tombol GUI game berdasarkan teksnya.
+]]
+
+---------------------------------------------------------------- KONFIGURASI
+local UI_URL       = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
+local DISCORD_LINK = "https://discord.gg/GANTI_LINK_DISCORD"
+local LOBBY_ID     = 108533757090220
+local SCRIPT_URL   = ""   
+
+---------------------------------------------------------------- SERVICES
+local Players         = game:GetService("Players")
+local HttpService     = game:GetService("HttpService")
+local TeleportService = game:GetService("TeleportService")
+local GuiService      = game:GetService("GuiService")
+local CoreGui         = game:GetService("CoreGui")
+local VirtualUser     = game:GetService("VirtualUser")
+local VIM
+pcall(function() VIM = game:GetService("VirtualInputManager") end)
+local LP = Players.LocalPlayer
+local unpack = table.unpack or unpack
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Library = loadstring(game:HttpGet(UI_URL))()
+
+---------------------------------------------------------------- FILE & CONFIG
+local ROOT        = "Levian Hub/GTD"
+local MACRO_DIR   = ROOT .. "/Macros"
+local CONFIG_FILE = ROOT .. "/config.json"
+local hasFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
+
+pcall(function()
+    if makefolder then
+        if not isfolder("Levian Hub") then makefolder("Levian Hub") end
+        if not isfolder(ROOT) then makefolder(ROOT) end
+        if not isfolder(MACRO_DIR) then makefolder(MACRO_DIR) end
+    end
+end)
+
+local Config = {
+    Delay = 2, Flags = {}, Learned = {}, FarmKeys = "farm,bank,cash,money,gold,eco,mine,tomato,plant",
+    ScriptUrl = SCRIPT_URL, Blocked = "", Macro = nil, LoopDelay = 30, LobbyPlaceId = nil, Buttons = {},
+}
+if hasFS and isfile(CONFIG_FILE) then
+    local ok, data = pcall(function() return HttpService:JSONDecode(readfile(CONFIG_FILE)) end)
+    if ok and type(data) == "table" then
+        for k, v in pairs(data) do Config[k] = v end
+    end
+end
+if type(Config.Flags) ~= "table" then Config.Flags = {} end
+if type(Config.Learned) ~= "table" then Config.Learned = {} end
+if type(Config.Buttons) ~= "table" then Config.Buttons = {} end
+Config.LobbyPlaceId = LOBBY_ID
+Config.ClickMode = Config.ClickMode or "Auto"
+if Config.ScriptUrl == nil or Config.ScriptUrl == "" then Config.ScriptUrl = SCRIPT_URL end
+local Flags = Config.Flags
+
+local saving = false
+local function saveConfig()
+    if not hasFS or saving then return end
+    saving = true
+    task.delay(1, function()
+        saving = false
+        pcall(function() writefile(CONFIG_FILE, HttpService:JSONEncode(Config)) end)
+    end)
+end
+
+---------------------------------------------------------------- UTIL
+local function notify(title, desc, t)
+    pcall(function() Library.CreateNoti({ Title = title, Desc = desc or "", ShowTime = t or 3 }) end)
+end
+
+local function trim(s) return (tostring(s):gsub("^%s+", ""):gsub("%s+$", "")) end
+local function r3(n) return math.floor(n * 1000 + 0.5) / 1000 end
+
+local function copy(text)
+    local f = setclipboard or toclipboard or (Clipboard and Clipboard.set)
+    if f then
+        local ok = pcall(f, text)
+        return ok
+    end
+    return false
+end
+
+local function httpRequest(opts)
+    local f = request or http_request or (syn and syn.request) or (fluxus and fluxus.request)
+    if f then return f(opts) end
+end
+
+local function inLobby() return (not Config.LobbyPlaceId) or Config.LobbyPlaceId == game.PlaceId end
+local function inGame() return (not Config.LobbyPlaceId) or Config.LobbyPlaceId ~= game.PlaceId end
+
+local function pathOf(inst)
+    local t, cur = {}, inst
+    while cur and cur ~= game do
+        table.insert(t, 1, cur.Name)
+        cur = cur.Parent
+    end
+    return t
+end
+
+local function resolvePath(path)
+    local cur = game
+    for _, name in ipairs(path or {}) do
+        cur = cur and cur:FindFirstChild(name)
+        if not cur then return nil end
+    end
+    return cur
+end
+
+---------------------------------------------------------------- SERIALISASI ARGUMEN
+local function isUnitLike(v)
+    return typeof(v) == "Instance" and (v:IsA("Model") or v:IsA("BasePart"))
+        and v:IsDescendantOf(workspace) and not Players:GetPlayerFromCharacter(v)
+end
+
+local ser
+ser = function(v, depth)
+    depth = depth or 0
+    if depth > 6 then return { __nil = true } end
+    local t = typeof(v)
+    if t == "nil" then return { __nil = true }
+    elseif t == "number" then
+        if v ~= v or v == math.huge or v == -math.huge then return { __nil = true } end
+        return v
+    elseif t == "string" or t == "boolean" then return v
+    elseif t == "Vector3" then return { __v3 = { r3(v.X), r3(v.Y), r3(v.Z) } }
+    elseif t == "Vector2" then return { __v2 = { r3(v.X), r3(v.Y) } }
+    elseif t == "CFrame" then
+        local c = { v:GetComponents() }
+        for i = 1, #c do c[i] = r3(c[i]) end
+        return { __cf = c }
+    elseif t == "Color3" then return { __c3 = { v.R, v.G, v.B } }
+    elseif t == "Instance" then
+        if isUnitLike(v) then
+            local ok, pos = pcall(function() return v:GetPivot().Position end)
+            if ok then return { __unit = true, name = v.Name, pos = { r3(pos.X), r3(pos.Y), r3(pos.Z) } } end
+        end
+        return { __inst = pathOf(v) }
+    elseif t == "table" then
+        local n, isArr = 0, true
+        for k in pairs(v) do
+            n = n + 1
+            if type(k) ~= "number" then isArr = false end
+        end
+        local out = {}
+        if isArr and n == #v then
+            for i = 1, n do out[i] = ser(v[i], depth + 1) end
+        else
+            for k, x in pairs(v) do out[tostring(k)] = ser(x, depth + 1) end
+        end
+        return out
+    end
+    return { __str = tostring(v) }
+end
+
+-- pencarian unit (model) berdasarkan posisi
+local Runtime = {} -- Runtime[key] = { Remote = , Container = }
+
+local function scan(list, pos, name, radius)
+    local best, bd = nil, radius or 3
+    for _, m in ipairs(list) do
+        if m:IsA("Model") and (not name or m.Name == name) and not Players:GetPlayerFromCharacter(m) then
+            local ok, p = pcall(function() return m:GetPivot().Position end)
+            if ok then
+                local d = Vector3.new(p.X - pos.X, 0, p.Z - pos.Z).Magnitude
+                if d < bd then best, bd = m, d end
+            end
+        end
+    end
+    return best
+end
+
+local function getUnitContainer()
+    local rt = Runtime.Upgrade
+    if rt and rt.Container and rt.Container.Parent then return rt.Container end
+    local L = Config.Learned.Upgrade
+    if not (L and L.UnitIndex) then return nil end
+    rt = rt or {}
+    Runtime.Upgrade = rt
+    if L.ContainerPath then
+        local c = resolvePath(L.ContainerPath)
+        if c then rt.Container = c return c end
+    end
+    local raw = L.Args and L.Args[L.UnitIndex]
+    if type(raw) == "table" and raw.__unit then
+        local u = scan(workspace:GetDescendants(), Vector3.new(unpack(raw.pos)), raw.name, 4)
+        if u then rt.Container = u.Parent return u.Parent end
+    end
+    return nil
+end
+
+local function findUnitAt(pos, name)
+    local c = getUnitContainer()
+    local list = (c and c ~= workspace) and c:GetDescendants() or workspace:GetDescendants()
+    local u = scan(list, pos, name, 3)
+    if not u and name then u = scan(list, pos, nil, 2.5) end
+    return u
+end
+
+local deser
+deser = function(v)
+    if type(v) ~= "table" then return v end
+    if v.__nil then return nil end
+    if v.__v3 then return Vector3.new(unpack(v.__v3)) end
+    if v.__v2 then return Vector2.new(unpack(v.__v2)) end
+    if v.__cf then return CFrame.new(unpack(v.__cf)) end
+    if v.__c3 then return Color3.new(unpack(v.__c3)) end
+    if v.__unit then return findUnitAt(Vector3.new(unpack(v.pos)), v.name) end
+    if v.__inst then return resolvePath(v.__inst) end
+    if v.__str then return v.__str end
+    local out = {}
+    for k, x in pairs(v) do out[k] = deser(x) end
+    return out
+end
+
+local function deserArgs(list, n)
+    local out = {}
+    for i = 1, n do out[i] = deser(list[i]) end
+    return out
+end
+
+local function fmtVal(v, depth)
+    depth = depth or 0
+    local t = typeof(v)
+    if t == "Instance" then return v:GetFullName() end
+    if t == "table" then
+        if depth > 2 then return "{...}" end
+        local p = {}
+        for k, x in pairs(v) do
+            p[#p + 1] = tostring(k) .. "=" .. fmtVal(x, depth + 1)
+            if #p >= 6 then break end
+        end
+        return "{" .. table.concat(p, ", ") .. "}"
+    end
+    if t == "string" then return '"' .. v .. '"' end
+    return tostring(v)
+end
+
+---------------------------------------------------------------- REMOTE / AKSI
+local ActionKeys = { "ClaimReward", "Summon", "Join", "Next", "Replay", "ReturnLobby", "SkipWave",
+    "Start", "Restart", "AutoPlay", "Place", "Upgrade", "Sell" }
+
+local Words = {
+    ClaimReward = { "claim" }, Summon = { "summon" }, Join = { "join", "enter" },
+    Next = { "next" }, Replay = { "replay", "play again", "retry" },
+    ReturnLobby = { "return to lobby", "back to lobby", "lobby", "return" },
+    SkipWave = { "skip" }, Start = { "start", "ready" }, Restart = { "restart" },
+    AutoPlay = { "auto play", "autoplay" }, Upgrade = { "upgrade" }, Sell = { "sell" },
+}
+
+local function getRemote(key)
+    local L = Config.Learned[key]
+    if not L then return nil end
+    local rt = Runtime[key]
+    if not rt then rt = {} Runtime[key] = rt end
+    if rt.Remote and rt.Remote.Parent then return rt.Remote end
+    rt.Remote = resolvePath(L.Path)
+    return rt.Remote
+end
+
+local function callRemote(remote, method, args, n)
+    if not remote then return false end
+    if method == "InvokeServer" then
+        task.spawn(function() pcall(function() remote:InvokeServer(unpack(args, 1, n)) end) end)
+    else
+        pcall(function() remote:FireServer(unpack(args, 1, n)) end)
+    end
+    return true
+end
+
+local function fireLearned(key, unit)
+    local L = Config.Learned[key]
+    local remote = getRemote(key)
+    if not (L and remote) then return false end
+    local args = deserArgs(L.Args, L.N)
+    if unit and L.UnitIndex then args[L.UnitIndex] = unit end
+    return callRemote(remote, L.Method, args, L.N)
+end
+
+---------------------------------------------------------------- FALLBACK: TEKAN TOMBOL GUI
+local OWN = { "Levian Hub GUI", "LevianUI Toggle", "LevianUI Noti" }
+local function isOwn(o)
+    for _, n in ipairs(OWN) do
+        if o:FindFirstAncestor(n) then return true end
+    end
+    return false
+end
+
+local function visibleChain(o)
+    local cur = o
+    while cur and cur ~= game do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+        cur = cur.Parent
+    end
+    return true
+end
+
+local function btnText(b)
+    local txt = ""
+    if b:IsA("TextButton") then txt = b.Text end
+    if txt == "" then
+        for _, c in ipairs(b:GetDescendants()) do
+            if c:IsA("TextLabel") and c.Text ~= "" then txt = txt .. " " .. c.Text end
+        end
+    end
+    return (txt .. " " .. b.Name):lower()
+end
+
+local function onScreen(b)
+    return visibleChain(b) and b.AbsoluteSize.X > 0 and b.AbsoluteSize.Y > 0
+end
+
+local function mouseClick(b)
+    if not VIM then return false end
+    return (pcall(function()
+        local sg = b:FindFirstAncestorOfClass("ScreenGui")
+        local inset = GuiService:GetGuiInset()
+        local dy = (sg and sg.IgnoreGuiInset) and 0 or inset.Y
+        local pos = b.AbsolutePosition + b.AbsoluteSize / 2
+        VIM:SendMouseButtonEvent(pos.X, pos.Y + dy, 0, true, game, 0)
+        task.wait(0.06)
+        VIM:SendMouseButtonEvent(pos.X, pos.Y + dy, 0, false, game, 0)
+    end))
+end
+
+local function signalClick(b)
+    local done = false
+    if firesignal then
+        for _, sig in ipairs({ "MouseButton1Down", "MouseButton1Click", "Activated", "MouseButton1Up" }) do
+            pcall(function() firesignal(b[sig]) done = true end)
+        end
+    end
+    if not done and getconnections then
+        for _, sig in ipairs({ "MouseButton1Click", "Activated" }) do
+            pcall(function()
+                for _, c in ipairs(getconnections(b[sig])) do
+                    c:Fire()
+                    done = true
+                end
+            end)
+        end
+    end
+    return done
+end
+
+local function pressButton(b)
+    local mode = Config.ClickMode or "Auto"
+    if mode == "Mouse" then return mouseClick(b) end
+    if mode == "Signal" then return signalClick(b) end
+    if onScreen(b) and mouseClick(b) then return true end
+    return signalClick(b) or mouseClick(b)
+end
+
+local function clickByText(words, maxPress)
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if not pg then return 0 end
+    local n = 0
+    for _, b in ipairs(pg:GetDescendants()) do
+        if (b:IsA("TextButton") or b:IsA("ImageButton")) and not isOwn(b) and visibleChain(b) then
+            local t = btnText(b)
+            for _, w in ipairs(words) do
+                if t:find(w, 1, true) then
+                    pressButton(b)
+                    n = n + 1
+                    break
+                end
+            end
+            if n >= (maxPress or 3) then break end
+        end
+    end
+    return n
+end
+
+-- aksi: pakai remote hasil learn, kalau belum ada coba tekan tombol GUI
+local function btnPath(b)
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    local t, cur = {}, b
+    while cur and cur ~= pg do
+        table.insert(t, 1, cur.Name)
+        cur = cur.Parent
+    end
+    if cur == pg then return t end
+end
+
+local function resolveBtn(path)
+    local cur = LP:FindFirstChildOfClass("PlayerGui")
+    for _, n in ipairs(path or {}) do
+        cur = cur and cur:FindFirstChild(n)
+    end
+    return cur
+end
+
+-- klik berurutan pada tombol GUI yang sudah di-learn (Spy > Learn Tombol GUI)
+local function pressPaths(key)
+    local list = Config.Buttons[key]
+    if type(list) ~= "table" or #list == 0 then return false, nil end
+    local pressed, missing = 0, {}
+    for _, path in ipairs(list) do
+        local b = resolveBtn(path)
+        if b and b:IsA("GuiButton") then
+            pressButton(b)
+            pressed = pressed + 1
+            task.wait(0.5)
+        else
+            missing[#missing + 1] = tostring(path[#path])
+        end
+    end
+    local rep = ("ditekan %d/%d"):format(pressed, #list)
+    if #missing > 0 then rep = rep .. ", tidak ketemu: " .. table.concat(missing, ", ") end
+    return pressed > 0, rep
+end
+
+-- mengembalikan (berhasil, keterangan)
+local function act(key)
+    if Config.Learned[key] and fireLearned(key) then return true, "remote" end
+    local okp, rep = pressPaths(key)
+    if okp then return true, rep end
+    if Words[key] then
+        local n = clickByText(Words[key])
+        if n > 0 then return true, "tombol teks x" .. n end
+    end
+    return false, rep or "belum ada remote/tombol (Learn di tab Spy)"
+end
+
+---------------------------------------------------------------- SPY
+local Spy = { Log = {}, Count = 0, Enabled = true, Learning = nil, Recording = false, Last = "-", Selected = "ClaimReward" }
+local Rec = { Steps = {}, Start = 0 }
+local Track = { ids = {}, pending = nil, confirmed = 0 }
+
+local IGNORE = { "recorder", "ping", "heartbeat", "cursor", "mouse", "camera", "analytic", "latency", "fps" }
+local function isIgnored(remote)
+    local n = remote.Name:lower()
+    for _, w in ipairs(IGNORE) do
+        if n:find(w, 1, true) then return true end
+    end
+    for w in tostring(Config.Blocked or ""):gmatch("[^,]+") do
+        w = trim(w):lower()
+        if w ~= "" and n:find(w, 1, true) then return true end
+    end
+    return false
+end
+
+local function assignLearn(key, remote, method, packed)
+    local n = packed.n
+    local args, unitIndex, container = {}, nil, nil
+    for i = 1, n do
+        args[i] = ser(packed[i])
+        if (key == "Upgrade" or key == "Sell") and not unitIndex and isUnitLike(packed[i]) then
+            unitIndex, container = i, packed[i].Parent
+        end
+    end
+    Config.Learned[key] = {
+        Path = pathOf(remote), Method = method, N = n, Args = args, UnitIndex = unitIndex,
+        ContainerPath = container and pathOf(container) or nil,
+    }
+    Runtime[key] = { Remote = remote, Container = container }
+    saveConfig()
+    notify("Learned: " .. key, remote.Name .. " (" .. method .. ")", 4)
+end
+
+local function classify(remote, packed)
+    local matches = {}
+    for _, k in ipairs({ "Place", "Upgrade", "Sell" }) do
+        if Config.Learned[k] and getRemote(k) == remote then matches[#matches + 1] = k end
+    end
+    if #matches == 0 then return nil end
+    if #matches == 1 then return matches[1] end
+    for _, k in ipairs(matches) do
+        local la = Config.Learned[k].Args[1]
+        if type(la) == "string" and la == packed[1] then return k end
+    end
+    return nil
+end
+
+local function onRemote(remote, method, packed, clock)
+    if typeof(remote) ~= "Instance" then return end
+    if not (remote:IsA("RemoteEvent") or remote:IsA("RemoteFunction") or remote:IsA("UnreliableRemoteEvent")) then return end
+    local ignored = isIgnored(remote)
+    Spy.Total = (Spy.Total or 0) + 1
+    if ignored then Spy.Ignored = (Spy.Ignored or 0) + 1 end
+
+    -- pelacak unit (khusus game ini): PlaceUnit -> SetViewingUnit(ctx, id) -> UpgradeUnit(id)
+    local rn = remote.Name
+    local now = clock or os.clock()
+    if rn:sub(1, 9) == "PlaceUnit" then
+        local st
+        if Spy.Recording then
+            local args = {}
+            for i = 1, packed.n do args[i] = ser(packed[i]) end
+            st = { t = now - Rec.Start, k = "Place", p = pathOf(remote), m = method, n = packed.n, a = args, nm = tostring(packed[1]) }
+        end
+        Track.pending = { name = tostring(packed[1]), step = st, at = now }
+    elseif rn:sub(1, 14) == "SetViewingUnit" then
+        local id = packed[2]
+        if type(id) == "number" then
+            local pd = Track.pending
+            if pd and (now - pd.at) < 3 then
+                Track.confirmed = Track.confirmed + 1
+                Track.ids[id] = { name = pd.name, idx = Track.confirmed }
+                if pd.step and Spy.Recording then
+                    pd.step.pi = Track.confirmed
+                    table.insert(Rec.Steps, pd.step)
+                    if Rec.OnStep then Rec.OnStep(#Rec.Steps, "Place") end
+                end
+                Track.pending = nil
+            elseif not Track.ids[id] then
+                Track.ids[id] = { name = "?" }
+            end
+        end
+    elseif rn:sub(1, 11) == "UpgradeUnit" or rn:lower():find("sell", 1, true) then
+        local id = packed[1]
+        local info = type(id) == "number" and Track.ids[id] or nil
+        local isUp = rn:sub(1, 11) == "UpgradeUnit"
+        if Spy.Recording and info and info.idx then
+            local args = {}
+            for i = 1, packed.n do args[i] = ser(packed[i]) end
+            local k = isUp and "Upgrade" or "Sell"
+            table.insert(Rec.Steps, { t = now - Rec.Start, k = k, p = pathOf(remote), m = method, n = packed.n, a = args, u = info.idx, id = id })
+            if Rec.OnStep then Rec.OnStep(#Rec.Steps, k) end
+        end
+        if (not isUp) and type(id) == "number" then Track.ids[id] = nil end
+    end
+
+    if Spy.Learning and not ignored then
+        local key = Spy.Learning
+        Spy.Learning = nil
+        assignLearn(key, remote, method, packed)
+    end
+
+    if Spy.Enabled and (Spy.LogAll or not ignored) then
+        Spy.Count = Spy.Count + 1
+        table.insert(Spy.Log, { id = Spy.Count, remote = remote, method = method, packed = packed, time = os.date("%H:%M:%S") })
+        if #Spy.Log > 60 then table.remove(Spy.Log, 1) end
+        Spy.Last = remote.Name .. ":" .. method
+        if Spy.OnLog then Spy.OnLog(Spy.Last) end
+    end
+
+
+end
+
+local SpyQueue = {}
+local hooked = false
+if hookmetamethod and getnamecallmethod and newcclosure then
+    local oldNamecall
+    hooked = pcall(function()
+        oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+            local method = getnamecallmethod()
+            if (method == "FireServer" or method == "InvokeServer") and not (checkcaller and checkcaller()) then
+                local q = SpyQueue
+                if #q < 300 then q[#q + 1] = { self, method, table.pack(...), os.clock() } end
+            end
+            if setnamecallmethod then setnamecallmethod(method) end
+            return oldNamecall(self, ...)
+        end))
+    end)
+end
+
+if hookfunction and newcclosure then
+    for _, info in ipairs({ { "RemoteEvent", "FireServer" }, { "RemoteFunction", "InvokeServer" }, { "UnreliableRemoteEvent", "FireServer" } }) do
+        pcall(function()
+            local inst = Instance.new(info[1])
+            local orig
+            orig = hookfunction(inst[info[2]], newcclosure(function(self, ...)
+                if not (checkcaller and checkcaller()) then
+                    local q = SpyQueue
+                    if #q < 300 then q[#q + 1] = { self, info[2], table.pack(...), os.clock() } end
+                end
+                return orig(self, ...)
+            end))
+            inst:Destroy()
+            hooked = true
+        end)
+    end
+end
+
+-- pemroses antrean: jalan di thread executor (bukan thread game) supaya boleh menyentuh UI
+local lastSig, lastClock = nil, 0
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if #SpyQueue > 0 then
+            local batch = SpyQueue
+            SpyQueue = {}
+            for _, e in ipairs(batch) do
+                local sig
+                pcall(function() sig = e[2] .. tostring(e[1]) .. fmtVal(e[3][1]) end)
+                if not (sig and sig == lastSig and (e[4] - lastClock) < 0.03) then -- buang duplikat hook ganda
+                    lastSig, lastClock = sig, e[4]
+                    pcall(onRemote, e[1], e[2], e[3], e[4])
+                end
+            end
+        end
+    end
+end)
+
+---------------------------------------------------------------- MACRO
+local function sanitize(n) return (tostring(n or ""):gsub("[^%w%-_ ]", ""):gsub("^%s+", ""):gsub("%s+$", "")) end
+local function macroPath(name) return MACRO_DIR .. "/" .. name .. ".json" end
+
+local function listMacros()
+    local out = {}
+    if hasFS and listfiles then
+        local ok, files = pcall(listfiles, MACRO_DIR)
+        if ok and type(files) == "table" then
+            for _, f in ipairs(files) do
+                local n = f:match("([^/\\]+)%.json$")
+                if n then out[#out + 1] = n end
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
+local function loadMacro(name)
+    if not name or not hasFS then return nil end
+    local p = macroPath(name)
+    if not isfile(p) then return nil end
+    local ok, d = pcall(function() return HttpService:JSONDecode(readfile(p)) end)
+    if ok and type(d) == "table" then
+        d.steps = d.steps or {}
+        return d
+    end
+end
+
+local function saveMacro(name, data)
+    if not hasFS then return false end
+    return pcall(function() writefile(macroPath(name), HttpService:JSONEncode(data)) end)
+end
+
+local function stepPos(step)
+    for _, a in ipairs(step.a or {}) do
+        if type(a) == "table" then
+            if a.__cf then return Vector3.new(a.__cf[1], a.__cf[2], a.__cf[3]) end
+            if a.__v3 then return Vector3.new(unpack(a.__v3)) end
+        end
+    end
+end
+
+local function stepName(step)
+    for _, a in ipairs(step.a or {}) do
+        if type(a) == "string" then return a end
+    end
+end
+
+local function macroInfo(data)
+    local counts = { Place = 0, Upgrade = 0, Sell = 0 }
+    local names, seen = {}, {}
+    for _, s in ipairs(data.steps) do
+        counts[s.k] = (counts[s.k] or 0) + 1
+        if s.k == "Place" then
+            local nm = stepName(s)
+            if nm and not seen[nm] then seen[nm] = true names[#names + 1] = nm end
+        end
+    end
+    local last = data.steps[#data.steps]
+    return counts, names, last and last.t or 0
+end
+
+-- ===== remote bawaan game ini (dicari di ReplicatedStorage; akhiran seperti _35 diabaikan) =====
+local RS = game:GetService("ReplicatedStorage")
+local RemoteCache = {}
+local function findRemote(prefix)
+    local c = RemoteCache[prefix]
+    if c and c.Parent then return c end
+    local best
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
+            if d.Name == prefix then best = d break end
+            if not best and d.Name:sub(1, #prefix) == prefix then best = d end
+        end
+    end
+    RemoteCache[prefix] = best
+    return best
+end
+
+local function invoke(remote, ...)
+    local args, n = { ... }, select("#", ...)
+    if remote:IsA("RemoteFunction") then
+        return pcall(function() return remote:InvokeServer(unpack(args, 1, n)) end)
+    end
+    return pcall(function() remote:FireServer(unpack(args, 1, n)) end)
+end
+
+local function gcall(prefix, ...)
+    local r = findRemote(prefix)
+    if not r then return false, "remote '" .. prefix .. "' tidak ditemukan" end
+    return invoke(r, ...)
+end
+
+local function joinMap()
+    local ok, err = gcall("LobbySetMap", Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
+    if not ok then return false, err end
+    task.wait(0.4)
+    return gcall("StartLobby")
+end
+
+local Run = { ids = {} }
+
+local function isFail(ret)
+    if ret == false then return true end
+    if type(ret) == "table" and (ret.success == false or ret.Success == false or ret.ok == false or ret.Ok == false) then return true end
+    if type(ret) == "string" then
+        local l = ret:lower()
+        if l:find("not enough", 1, true) or l:find("fail", 1, true) or l:find("invalid", 1, true) then return true end
+    end
+    return false
+end
+
+local function extractId(v)
+    if type(v) == "number" then return v end
+    if type(v) == "table" then
+        for _, k in ipairs({ "Id", "id", "ID", "UnitId", "unitId", "UnitID", "uid", "Uid", "UID", "Index", "index" }) do
+            if type(v[k]) == "number" then return v[k] end
+        end
+    end
+    return nil
+end
+
+local function placeOnce(step)
+    local remote = resolvePath(step.p) or findRemote("PlaceUnit")
+    if not remote then return false end
+    local args = deserArgs(step.a, step.n)
+    local ok, ret = invoke(remote, unpack(args, 1, step.n))
+    if not Track.shownRet then
+        Track.shownRet = true
+        notify("PlaceUnit hasil", ok and fmtVal(ret) or ("error: " .. tostring(ret)), 6)
+    end
+    if not ok or isFail(ret) then return false end
+    local id = extractId(ret)
+    if id then
+        Run.ids[step.pi or 0] = id
+        Track.ids[id] = { name = step.nm or "?", idx = step.pi }
+    else
+        Run.noId = fmtVal(ret)
+    end
+    return true
+end
+
+local function runStep(step)
+    if step.k == "Place" then
+        for _ = 1, 15 do -- ulangi kalau uang belum cukup
+            if not Flags.PlayMacro then return end
+            if placeOnce(step) then break end
+            task.wait(1.5)
+        end
+        if Run.noId and not Run.warned then
+            Run.warned = true
+            notify("Macro", "PlaceUnit tidak mengembalikan ID unit (hasil: " .. Run.noId .. "). Upgrade macro tidak bisa dipetakan; kirim pesan ini ke Levian.", 9)
+        end
+    else
+        local remote = resolvePath(step.p) or findRemote(step.k == "Sell" and "SellUnit" or "UpgradeUnit")
+        local id = Run.ids[step.u]
+        if not (remote and id) then return end
+        for _ = 1, 10 do
+            if not Flags.PlayMacro then return end
+            local ok, ret = invoke(remote, id)
+            if ok and not isFail(ret) then return end
+            task.wait(1.5)
+        end
+    end
+end
+
+local function playMacroOnce(data)
+    Run.ids = {}
+    Run.warned = nil
+    Run.noId = nil
+    local prev = 0
+    for _, step in ipairs(data.steps) do
+        if not Flags.PlayMacro then return end
+        local gap = math.clamp((step.t or 0) - prev, 0.25, 60)
+        prev = step.t or prev
+        task.wait(gap)
+        runStep(step)
+    end
+end
+
+---------------------------------------------------------------- AUTO UPGRADE / PLACE
+local function isFarm(name)
+    local n = name:lower()
+    for w in tostring(Config.FarmKeys or ""):gmatch("[^,]+") do
+        w = trim(w):lower()
+        if w ~= "" and n:find(w, 1, true) then return true end
+    end
+    return false
+end
+
+local function upgradeAll(farmOnly)
+    local list = {}
+    for id, info in pairs(Track.ids) do list[#list + 1] = { id = id, name = tostring(info.name or "?") } end
+    table.sort(list, function(a, b) return (isFarm(a.name) and 1 or 0) > (isFarm(b.name) and 1 or 0) end)
+    for _, u in ipairs(list) do
+        if not (Flags.AutoUpgrade or Flags.UpgradePlace) then break end
+        if (not farmOnly) or isFarm(u.name) then
+            local ok, ret = gcall("UpgradeUnit", u.id)
+            if not Track.shownUp then
+                Track.shownUp = true
+                notify("UpgradeUnit hasil", ok and fmtVal(ret) or ("error: " .. tostring(ret)), 5)
+            end
+            task.wait(0.2)
+        end
+    end
+end
+
+local PlacedRun = {}
+local function placeAndUpgrade()
+    local data = loadMacro(Config.Macro)
+    if data and #data.steps > 0 then
+        local places = {}
+        for _, st in ipairs(data.steps) do
+            if st.k == "Place" then places[#places + 1] = st end
+        end
+        if Flags.FocusFarm then
+            table.sort(places, function(a, b)
+                return (isFarm(a.nm or "") and 1 or 0) > (isFarm(b.nm or "") and 1 or 0)
+            end)
+        end
+        for _, st in ipairs(places) do
+            if not Flags.UpgradePlace then return end
+            local key = tostring(Config.Macro) .. ":" .. tostring(st.pi) .. ":" .. tostring(st.t)
+            if not PlacedRun[key] and placeOnce(st) then PlacedRun[key] = true end
+            task.wait(0.5)
+        end
+    end
+    upgradeAll(Flags.FocusFarm)
+end
+
+---------------------------------------------------------------- SETTINGS: REJOIN / ANTI AFK
+LP.Idled:Connect(function()
+    pcall(function()
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end)
+end)
+
+local rejoining = false
+local function rejoin()
+    if rejoining then return end
+    rejoining = true
+    notify("Auto Rejoin", "Terputus, mencoba masuk lagi...", 5)
+    task.spawn(function()
+        while true do
+            pcall(function()
+                if game.PrivateServerId ~= "" then
+                    TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
+                else
+                    TeleportService:Teleport(game.PlaceId, LP)
+                end
+            end)
+            task.wait(8)
+        end
+    end)
+end
+GuiService.ErrorMessageChanged:Connect(function(msg)
+    if Flags.AutoRejoin and msg and msg ~= "" then rejoin() end
+end)
+pcall(function()
+    CoreGui.RobloxPromptGui.promptOverlay.ChildAdded:Connect(function(c)
+        if Flags.AutoRejoin and c.Name == "ErrorPrompt" then
+            task.wait(1)
+            rejoin()
+        end
+    end)
+end)
+
+local function queueExecute()
+    local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+    if not q then notify("Auto Execute", "Executor tidak mendukung queue_on_teleport", 4) return end
+    local url = Config.ScriptUrl
+    if url and url ~= "" then
+        q(('loadstring(game:HttpGet(%q))()'):format(url))
+    elseif hasFS and isfile("Levian Hub/TD.lua") then
+        q('loadstring(readfile("Levian Hub/TD.lua"))()')
+    else
+        notify("Auto Execute", "Isi Script URL di Settings (atau simpan script ke Levian Hub/TD.lua)", 5)
+    end
+end
+
+task.spawn(function() -- walk around
+    while true do
+        task.wait(math.random(15, 30))
+        if Flags.WalkAround then
+            local ch = LP.Character
+            local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+            local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                hum:MoveTo(hrp.Position + Vector3.new(math.random(-6, 6), 0, math.random(-6, 6)))
+                if math.random() < 0.4 then hum.Jump = true end
+            end
+        end
+    end
+end)
+
+---------------------------------------------------------------- UI
+local Main = Library.CreateMain({ Title = "Levian Hub", Desc = " | Tower Defense" })
+
+local function tg(sec, flag, title, desc, cb)
+    return sec.CreateToggle({ Title = title, Desc = desc, Default = Flags[flag] == true }, function(v)
+        Flags[flag] = v
+        saveConfig()
+        if cb then cb(v) end
+    end)
+end
+
+-- 1. About Us
+do
+    local p = Main.CreatePage({ Page_Title = "About Us" })
+    local s = p.CreateSection({ Title = "About Us" })
+    s.CreateLabel({ Title = "Levian Hub" })
+    s.CreateButton({ Title = "Copy Link Discord" }, function()
+        if copy(DISCORD_LINK) then notify("Levian Hub", "Link Discord disalin!", 3)
+        else notify("Levian Hub", "Executor tidak mendukung clipboard: " .. DISCORD_LINK, 6) end
+    end)
+end
+
+-- 2. Lobby
+do
+    local p = Main.CreatePage({ Page_Title = "Lobby" })
+    local s = p.CreateSection({ Title = "Lobby" })
+    s.CreateButton({ Title = "Claim Reward" }, function()
+        if not act("ClaimReward") then notify("Claim Reward", "Belum ada remote/tombol. Learn di tab Spy.", 4) end
+    end)
+    tg(s, "AutoClaim", "Auto Claim Reward", "Claim berulang sesuai jeda (di lobby)")
+    s.CreateButton({ Title = "Summon Units" }, function()
+        if not act("Summon") then notify("Summon", "Belum ada remote/tombol. Learn di tab Spy.", 4) end
+    end)
+    tg(s, "AutoSummon", "Auto Summon Units", "Summon berulang sesuai jeda (di lobby)")
+end
+
+-- 3. Joiner
+do
+    local p = Main.CreatePage({ Page_Title = "Joiner" })
+    local s = p.CreateSection({ Title = "Joiner" })
+    s.CreateBox({ Title = "Map ID", Placeholder = "map_farm", Default = Config.MapId or "map_farm" }, function(t)
+        if trim(t) ~= "" then Config.MapId = trim(t) saveConfig() end
+    end)
+    s.CreateBox({ Title = "Difficulty", Placeholder = "dif_easy", Default = Config.Difficulty or "dif_easy" }, function(t)
+        if trim(t) ~= "" then Config.Difficulty = trim(t) saveConfig() end
+    end)
+    tg(s, "AutoJoin", "Auto Join Map", "Set map lalu start lobby otomatis (di lobby)")
+    s.CreateButton({ Title = "Join Sekarang" }, function()
+        local ok, why = joinMap()
+        if not ok then ok, why = act("Join") end
+        notify("Join", ok and "Join dikirim" or ("Gagal: " .. tostring(why)), 4)
+    end)
+end
+
+-- 4. Game
+do
+    local p = Main.CreatePage({ Page_Title = "Game" })
+    local s = p.CreateSection({ Title = "Game" })
+    tg(s, "AutoNext", "Auto Next", "Lanjut ke stage berikutnya")
+    tg(s, "AutoReplay", "Auto Replay", "Ulang stage yang sama")
+    tg(s, "AutoReturn", "Auto Return Lobby", "Jangan aktif bersamaan dengan Next/Replay")
+    tg(s, "AutoSkip", "Auto Skip Wave", "Skip wave otomatis")
+    tg(s, "AutoStart", "Auto Start", "Mulai match otomatis")
+    tg(s, "AutoRestart", "Auto Restart", "Restart match otomatis")
+    tg(s, "AutoCutscene", "Auto Skip Cutscene", "Lewati cutscene masuk map")
+    s.CreateSlider({ Title = "Jeda aksi (detik)", Min = 0.5, Max = 10, Default = Config.Delay or 2, Precise = true }, function(v)
+        Config.Delay = v
+        saveConfig()
+    end)
+end
+
+-- 5. Auto Play
+do
+    local p = Main.CreatePage({ Page_Title = "Auto Play" })
+    local s = p.CreateSection({ Title = "Auto Play" })
+    tg(s, "AutoPlay", "Auto Play", "Tekan auto play bawaan game (Learn 'AutoPlay')", function()
+        if inGame() then act("AutoPlay") end
+    end)
+    tg(s, "AutoUpgrade", "Auto Upgrade", "Upgrade semua unit milikmu (Learn 'Upgrade')")
+    tg(s, "UpgradePlace", "Upgrade and Place", "Taruh unit dari macro terpilih lalu upgrade")
+    tg(s, "FocusFarm", "Focus on Farm", "Hanya unit farm yang di-upgrade, farm ditaruh duluan")
+    s.CreateBox({ Title = "Kata kunci farm", Placeholder = "farm,bank,cash", Default = Config.FarmKeys }, function(t)
+        Config.FarmKeys = tostring(t or "")
+        saveConfig()
+    end)
+end
+
+-- 6. Macro
+local ddMacro, lblMacro, RecToggle, PlayToggle
+local function refreshMacros()
+    if ddMacro then ddMacro.Refresh(listMacros()) end
+end
+do
+    local p = Main.CreatePage({ Page_Title = "Macro" })
+    local s = p.CreateSection({ Title = "Macro" })
+    local newName, importText = "", ""
+
+    ddMacro = s.CreateDropdown({ Title = "Select Macro", List = listMacros() }, function(v)
+        Config.Macro = v
+        saveConfig()
+    end)
+    if Config.Macro and loadMacro(Config.Macro) then ddMacro.SetValue(Config.Macro) else Config.Macro = nil end
+
+    s.CreateBox({ Title = "Nama macro baru", Placeholder = "mis. Stage1" }, function(t) newName = sanitize(t) end)
+    s.CreateButton({ Title = "Create Macro" }, function()
+        if newName == "" then notify("Create Macro", "Isi nama macro dulu", 3) return end
+        if not hasFS then notify("Create Macro", "Executor tidak mendukung file", 4) return end
+        saveMacro(newName, { name = newName, version = 1, steps = {} })
+        refreshMacros()
+        ddMacro.SetValue(newName)
+        notify("Create Macro", "Dibuat: " .. newName, 3)
+    end)
+
+    s.CreateButton({ Title = "Delete Select Macro" }, function()
+        local n = Config.Macro
+        if not n then notify("Delete Macro", "Pilih macro dulu", 3) return end
+        pcall(function() delfile(macroPath(n)) end)
+        Config.Macro = nil
+        saveConfig()
+        refreshMacros()
+        ddMacro.SetValue(nil)
+        notify("Delete Macro", "Dihapus: " .. n, 3)
+    end)
+
+    s.CreateBox({ Title = "Import (link / JSON)", Placeholder = "tempel di sini" }, function(t) importText = tostring(t or "") end)
+    s.CreateButton({ Title = "Import Macro" }, function()
+        local txt = trim(importText)
+        if txt == "" then notify("Import Macro", "Tempel link atau JSON dulu", 3) return end
+        local ok, data = pcall(function()
+            if txt:match("^https?://") then txt = game:HttpGet(txt) end
+            return HttpService:JSONDecode(txt)
+        end)
+        if not ok or type(data) ~= "table" or type(data.steps) ~= "table" then
+            notify("Import Macro", "Format macro tidak valid", 4)
+            return
+        end
+        local name = sanitize(data.name)
+        if name == "" then name = "Import_" .. os.date("%H%M%S") end
+        if hasFS and isfile(macroPath(name)) then name = name .. "_" .. os.date("%H%M%S") end
+        data.name = name
+        saveMacro(name, data)
+        refreshMacros()
+        ddMacro.SetValue(name)
+        notify("Import Macro", "Tersimpan: " .. name .. " (" .. #data.steps .. " langkah)", 4)
+    end)
+
+    s.CreateButton({ Title = "Copy Macro Link" }, function()
+        local data = loadMacro(Config.Macro)
+        if not data then notify("Copy Macro Link", "Pilih macro dulu", 3) return end
+        local json = HttpService:JSONEncode(data)
+        local ok, res = pcall(function()
+            return httpRequest({ Url = "https://paste.rs", Method = "POST", Headers = { ["Content-Type"] = "text/plain" }, Body = json })
+        end)
+        local link = ok and res and tostring(res.Body or ""):match("https?://%S+")
+        if link and copy(link) then
+            notify("Copy Macro Link", "Link disalin (paste.rs, bersifat publik): " .. link, 6)
+        elseif copy(json) then
+            notify("Copy Macro Link", "Upload gagal, JSON macro disalin sebagai gantinya", 6)
+        else
+            notify("Copy Macro Link", "Gagal: executor tidak mendukung request/clipboard", 5)
+        end
+    end)
+
+    lblMacro = s.CreateLabel({ Title = "Info macro: -" })
+    s.CreateButton({ Title = "Check Macro Unit" }, function()
+        local data = loadMacro(Config.Macro)
+        if not data then notify("Check Macro", "Pilih macro dulu", 3) return end
+        local c, names, dur = macroInfo(data)
+        lblMacro.SetText(("Langkah %d | Place %d | Upgrade %d | Sell %d | %ds"):format(#data.steps, c.Place or 0, c.Upgrade or 0, c.Sell or 0, math.floor(dur)))
+        notify("Unit di macro", #names > 0 and table.concat(names, ", ") or "(tidak ada nama unit terbaca)", 6)
+    end)
+
+    PlayToggle = tg(s, "PlayMacro", "Play Macro", "Jalankan macro terpilih (di dalam game)")
+    tg(s, "LoopMacro", "Ulangi Macro (loop)", "Ulang setelah selesai, memakai jeda di bawah")
+    s.CreateSlider({ Title = "Jeda ulang (detik)", Min = 5, Max = 120, Default = Config.LoopDelay or 30 }, function(v)
+        Config.LoopDelay = v
+        saveConfig()
+    end)
+
+    local lblRec = s.CreateLabel({ Title = "Rekaman: -" })
+    Rec.OnStep = function(n, k) lblRec.SetText(("Rekaman: %d langkah (terakhir: %s)"):format(n, k)) end
+
+    local function finishRecording()
+        local steps = Rec.Steps
+        if #steps == 0 then notify("Record Macro", "Tidak ada langkah terekam", 4) return end
+        local t0 = math.huge
+        for _, st in ipairs(steps) do t0 = math.min(t0, st.t) end
+        for _, st in ipairs(steps) do st.t = r3(st.t - t0) end
+        table.sort(steps, function(a, b) return a.t < b.t end)
+        local cur = loadMacro(Config.Macro)
+        local name = Config.Macro
+        if not name or (cur and #cur.steps > 0) then name = "Macro_" .. os.date("%H%M%S") end
+        saveMacro(name, { name = name, version = 1, steps = steps })
+        refreshMacros()
+        ddMacro.SetValue(name)
+        notify("Record Macro", "Tersimpan: " .. name .. " (" .. #steps .. " langkah)", 5)
+    end
+
+    RecToggle = s.CreateToggle({ Title = "Record Macro", Desc = "Ikuti aksimu: taruh unit, upgrade, sell" }, function(v)
+        if v then
+            if not hooked then
+                notify("Record Macro", "Executor tidak mendukung hookmetamethod", 5)
+                task.defer(function() RecToggle.SetValue(false) end)
+                return
+            end
+            Rec.Steps, Rec.Start, Spy.Recording = {}, os.clock(), true
+            lblRec.SetText("Rekaman: merekam...")
+            notify("Record Macro", "Merekam... taruh unit & upgrade seperti biasa", 4)
+        elseif Spy.Recording then
+            Spy.Recording = false
+            finishRecording()
+        end
+    end)
+end
+
+-- 7. Settings
+do
+    local p = Main.CreatePage({ Page_Title = "Settings" })
+    local s = p.CreateSection({ Title = "Settings" })
+    tg(s, "AutoExecute", "Auto Execute", "Jalankan script otomatis setelah teleport/rejoin", function(v)
+        if v then queueExecute() end
+    end)
+    s.CreateBox({ Title = "Script URL", Placeholder = "link raw script ini", Default = Config.ScriptUrl }, function(t)
+        Config.ScriptUrl = trim(t)
+        saveConfig()
+        if Flags.AutoExecute then queueExecute() end
+    end)
+    tg(s, "AutoMinimize", "Auto Minimize", "Sembunyikan UI otomatis setelah dimuat", function(v)
+        if v then task.delay(2, function() Main.SetVisible(false) end) end
+    end)
+    tg(s, "WalkAround", "Walk Around", "Gerak acak kecil + anti-AFK supaya tidak terdeteksi idle")
+    tg(s, "AutoRejoin", "Auto Rejoin", "Masuk lagi jika disconnect / terkick")
+    s.CreateDropdown({ Title = "Metode klik tombol", List = { "Auto", "Mouse", "Signal" }, Default = Config.ClickMode or "Auto" }, function(v)
+        Config.ClickMode = v
+        saveConfig()
+    end)
+
+    local lblLobby = s.CreateLabel({ Title = "Lobby PlaceId: " .. tostring(Config.LobbyPlaceId or "belum diset (semua fitur jalan di mana saja)") })
+    s.CreateButton({ Title = "Set tempat ini sebagai Lobby" }, function()
+        Config.LobbyPlaceId = game.PlaceId
+        saveConfig()
+        lblLobby.SetText("Lobby PlaceId: " .. game.PlaceId)
+        notify("Lobby", "Fitur Lobby/Joiner hanya jalan di PlaceId ini; Game di tempat lain", 5)
+    end)
+    s.CreateButton({ Title = "Reset Lobby" }, function()
+        Config.LobbyPlaceId = LOBBY_ID
+        saveConfig()
+        lblLobby.SetText("Lobby PlaceId: " .. LOBBY_ID)
+    end)
+end
+
+-- 8. Spy
+do
+    local p = Main.CreatePage({ Page_Title = "Spy" })
+    local s = p.CreateSection({ Title = "Spy & Learn" })
+    local lblLast = s.CreateLabel({ Title = "Remote terakhir: -" })
+    Spy.OnLog = function(txt) lblLast.SetText("Remote terakhir: " .. txt) end
+    local lblHook = s.CreateLabel({ Title = "Hook: ..." })
+    task.spawn(function()
+        while true do
+            lblHook.SetText(("Hook: %s | panggilan: %d (diabaikan %d)"):format(hooked and "aktif" or "TIDAK ADA", Spy.Total or 0, Spy.Ignored or 0))
+            task.wait(1.5)
+        end
+    end)
+
+    s.CreateDropdown({ Title = "Aksi", List = ActionKeys, Default = Spy.Selected }, function(v) Spy.Selected = v end)
+
+    s.CreateButton({ Title = "Learn (lalu lakukan aksinya di game)" }, function()
+        if not hooked then notify("Spy", "Executor tidak mendukung hookmetamethod", 5) return end
+        local key = Spy.Selected
+        Spy.Learning = key
+        local id = os.clock()
+        Spy.LearnId = id
+        notify("Learn: " .. key, "Sekarang klik/lakukan aksi itu di game (30 detik)", 5)
+        task.delay(30, function()
+            if Spy.Learning == key and Spy.LearnId == id then
+                Spy.Learning = nil
+                notify("Learn", "Waktu habis, tidak ada remote tertangkap", 3)
+            end
+        end)
+    end)
+    s.CreateButton({ Title = "Batal Learn" }, function() Spy.Learning = nil end)
+
+    -- Learn tombol GUI: rekam klik berurutan (untuk aksi yang tidak memakai remote, mis. Join map)
+    local UIS = game:GetService("UserInputService")
+    local ClickLearn
+    local function insideOwn(x, y)
+        for _, root in ipairs({ CoreGui, gethui and gethui() or nil }) do
+            local g = root and root:FindFirstChild("Levian Hub GUI")
+            local w = g and g:FindFirstChildOfClass("Frame")
+            if w and w.Visible then
+                local pp, sz = w.AbsolutePosition, w.AbsoluteSize
+                if x >= pp.X and x <= pp.X + sz.X and y >= pp.Y - 40 and y <= pp.Y + sz.Y + 40 then return true end
+            end
+        end
+        return false
+    end
+    UIS.InputBegan:Connect(function(i)
+        if not ClickLearn then return end
+        if i.UserInputType ~= Enum.UserInputType.MouseButton1 and i.UserInputType ~= Enum.UserInputType.Touch then return end
+        local pg = LP:FindFirstChildOfClass("PlayerGui")
+        if not pg then return end
+        local ix, iy = i.Position.X, i.Position.Y
+        if insideOwn(ix, iy) then return end
+        local inset = GuiService:GetGuiInset()
+        local b
+        for _, py in ipairs({ iy, iy - inset.Y }) do
+            local ok, objs = pcall(function() return pg:GetGuiObjectsAtPosition(ix, py) end)
+            if ok then
+                for _, o in ipairs(objs) do
+                    if (o:IsA("TextButton") or o:IsA("ImageButton")) and not isOwn(o) then b = o break end
+                end
+            end
+            if b then break end
+        end
+        local path = b and btnPath(b)
+        if path then
+            table.insert(ClickLearn.list, path)
+            notify("Tombol #" .. #ClickLearn.list, b.Name, 2)
+        end
+    end)
+    s.CreateButton({ Title = "Learn Tombol GUI (klik berurutan)" }, function()
+        ClickLearn = { key = Spy.Selected, list = {} }
+        notify("Learn Tombol: " .. Spy.Selected, "Klik tombol-tombol di game berurutan, lalu tekan 'Selesai Learn Tombol'", 6)
+    end)
+    s.CreateButton({ Title = "Selesai Learn Tombol" }, function()
+        if not ClickLearn then return end
+        if #ClickLearn.list == 0 then
+            notify("Learn Tombol", "Tidak ada tombol terekam", 3)
+        else
+            Config.Buttons[ClickLearn.key] = ClickLearn.list
+            saveConfig()
+            notify("Tersimpan: " .. ClickLearn.key, #ClickLearn.list .. " tombol", 4)
+        end
+        ClickLearn = nil
+    end)
+
+    local logMap = {}
+    local ddLog = s.CreateDropdown({ Title = "Log remote", List = {} }, function() end)
+    local function refreshLog()
+        local list = {}
+        logMap = {}
+        for i = #Spy.Log, 1, -1 do
+            local e = Spy.Log[i]
+            local a1 = e.packed.n > 0 and fmtVal(e.packed[1]) or ""
+            local label = ("#%d %s %s"):format(e.id, e.remote.Name, a1:sub(1, 22))
+            list[#list + 1] = label
+            logMap[label] = e
+        end
+        ddLog.Refresh(list)
+    end
+    s.CreateButton({ Title = "Refresh Log" }, refreshLog)
+    s.CreateButton({ Title = "Pakai log terpilih untuk Aksi" }, function()
+        local sel = ddLog.GetValue()
+        local e = sel and logMap[sel]
+        if not e then notify("Spy", "Pilih entri log dulu (Refresh Log)", 3) return end
+        assignLearn(Spy.Selected, e.remote, e.method, e.packed)
+    end)
+
+    s.CreateButton({ Title = "Blokir remote log terpilih" }, function()
+        local sel = ddLog.GetValue()
+        local e = sel and logMap[sel]
+        if not e then notify("Spy", "Pilih entri log dulu (Refresh Log)", 3) return end
+        Config.Blocked = (tostring(Config.Blocked or "") ~= "" and (Config.Blocked .. ",") or "") .. e.remote.Name
+        saveConfig()
+        notify("Spy", "Diblokir dari log: " .. e.remote.Name, 3)
+    end)
+    s.CreateToggle({ Title = "Spy Log aktif", Default = true }, function(v) Spy.Enabled = v end)
+    s.CreateToggle({ Title = "Log semua remote (tanpa filter)" }, function(v) Spy.LogAll = v end)
+    s.CreateButton({ Title = "Copy Log" }, function()
+        local lines = {}
+        for _, e in ipairs(Spy.Log) do
+            local parts = {}
+            for i = 1, e.packed.n do parts[#parts + 1] = fmtVal(e.packed[i]) end
+            lines[#lines + 1] = ("[%s] %s:%s(%s)"):format(e.time, e.remote:GetFullName(), e.method, table.concat(parts, ", "))
+        end
+        if copy(table.concat(lines, "\n")) then notify("Spy", #lines .. " baris log disalin", 3)
+        else notify("Spy", "Clipboard tidak didukung", 3) end
+    end)
+
+    s.CreateButton({ Title = "Test Aksi terpilih" }, function()
+        local ok, rep = act(Spy.Selected)
+        notify("Test " .. Spy.Selected, ok and ("OK: " .. tostring(rep)) or ("Gagal: " .. tostring(rep)), 5)
+    end)
+    s.CreateButton({ Title = "Hapus Learned aksi terpilih" }, function()
+        Config.Learned[Spy.Selected] = nil
+        Config.Buttons[Spy.Selected] = nil
+        Runtime[Spy.Selected] = nil
+        saveConfig()
+        notify("Spy", "Dihapus: " .. Spy.Selected, 3)
+    end)
+    s.CreateButton({ Title = "Status Learned" }, function()
+        local ok, no = {}, {}
+        for _, k in ipairs(ActionKeys) do
+            if Config.Learned[k] or Config.Buttons[k] then ok[#ok + 1] = k else no[#no + 1] = k end
+        end
+        notify("Sudah di-learn", #ok > 0 and table.concat(ok, ", ") or "-", 6)
+        notify("Belum", #no > 0 and table.concat(no, ", ") or "-", 6)
+    end)
+    s.CreateBox({ Title = "Blokir remote (koma)", Placeholder = "mis. Footstep,Sound", Default = Config.Blocked }, function(t)
+        Config.Blocked = tostring(t or "")
+        saveConfig()
+    end)
+end
+
+---------------------------------------------------------------- LOOP FITUR
+local function loopFlag(flag, gate, fn, delayMul)
+    task.spawn(function()
+        while true do
+            if Flags[flag] and gate() then pcall(fn) end
+            task.wait((Config.Delay or 2) * (delayMul or 1))
+        end
+    end)
+end
+
+loopFlag("AutoClaim", inLobby, function() act("ClaimReward") end, 5)
+loopFlag("AutoSummon", inLobby, function() act("Summon") end)
+loopFlag("AutoJoin", inLobby, function()
+    local ok = joinMap()
+    if not ok then act("Join") end
+end)
+loopFlag("AutoCutscene", inGame, function() gcall("SkipMapEntryCutscene") end)
+
+loopFlag("AutoNext", inGame, function() act("Next") end)
+loopFlag("AutoReplay", inGame, function() act("Replay") end)
+loopFlag("AutoReturn", inGame, function() act("ReturnLobby") end)
+loopFlag("AutoSkip", inGame, function() act("SkipWave") end)
+loopFlag("AutoStart", function() return true end, function() act("Start") end)
+loopFlag("AutoRestart", inGame, function() act("Restart") end)
+
+loopFlag("AutoUpgrade", inGame, function()
+    if not Flags.UpgradePlace then upgradeAll(Flags.FocusFarm) end
+end)
+loopFlag("UpgradePlace", inGame, placeAndUpgrade)
+
+task.spawn(function() -- pemutar macro
+    while true do
+        if Flags.PlayMacro and inGame() then
+            local data = loadMacro(Config.Macro)
+            if data and #data.steps > 0 then
+                pcall(playMacroOnce, data)
+                if Flags.PlayMacro then
+                    if Flags.LoopMacro then
+                        task.wait(Config.LoopDelay or 30)
+                    else
+                        PlayToggle.SetValue(false)
+                        notify("Play Macro", "Macro selesai", 3)
+                    end
+                end
+            else
+                PlayToggle.SetValue(false)
+                notify("Play Macro", "Pilih macro yang berisi langkah dulu", 4)
+            end
+        end
+        task.wait(1)
+    end
+end)
+
+if not hooked then
+    notify("Levian Hub", "hookmetamethod tidak ada: Spy/Learn/Record nonaktif, fallback tekan tombol GUI tetap jalan", 7)
+else
+    notify("Levian Hub", "Siap. Buka tab Spy untuk Learn aksi game.", 4)
+end
