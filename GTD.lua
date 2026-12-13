@@ -11,7 +11,7 @@
 local UI_URL       = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
 local DISCORD_LINK = "https://discord.gg/Mc2YpMT2cF"
 local LOBBY_ID     = 108533757090220
-local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/GTD.lua"   
+local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/GTD.lua"
 
 ---------------------------------------------------------------- SERVICES
 local Players         = game:GetService("Players")
@@ -245,7 +245,7 @@ end
 
 ---------------------------------------------------------------- REMOTE / AKSI
 local ActionKeys = { "ClaimReward", "Summon", "Join", "Next", "Replay", "ReturnLobby", "SkipWave",
-    "Start", "Restart", "AutoPlay", "Place", "Upgrade", "Sell" }
+    "Start", "Restart", "AutoPlay", "Cutscene", "Place", "Upgrade", "Sell" }
 
 local Words = {
     ClaimReward = { "claim" }, Summon = { "summon" }, Join = { "join", "enter" },
@@ -253,6 +253,7 @@ local Words = {
     ReturnLobby = { "return to lobby", "back to lobby", "lobby", "return" },
     SkipWave = { "skip" }, Start = { "start", "ready" }, Restart = { "restart" },
     AutoPlay = { "auto play", "autoplay" }, Upgrade = { "upgrade" }, Sell = { "sell" },
+    Cutscene = { "skip cutscene", "skip scene", "skip intro" },
 }
 
 local function getRemote(key)
@@ -430,10 +431,87 @@ local function act(key)
     return false, rep or "belum ada remote/tombol (Learn di tab Spy)"
 end
 
+---------------------------------------------------------------- HELPER GAME
+local RS = game:GetService("ReplicatedStorage")
+local RemoteCache = {}
+local function findRemote(prefix)
+    local c = RemoteCache[prefix]
+    if c and c.Parent then return c end
+    local best
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
+            if d.Name == prefix then best = d break end
+            if not best and d.Name:sub(1, #prefix) == prefix then best = d end
+        end
+    end
+    RemoteCache[prefix] = best
+    return best
+end
+
+local function invoke(remote, ...)
+    local args, n = { ... }, select("#", ...)
+    if remote:IsA("RemoteFunction") then
+        return pcall(function() return remote:InvokeServer(unpack(args, 1, n)) end)
+    end
+    return pcall(function() remote:FireServer(unpack(args, 1, n)) end)
+end
+
+local function gcall(prefix, ...)
+    local r = findRemote(prefix)
+    if not r then return false, "remote '" .. prefix .. "' tidak ditemukan" end
+    return invoke(r, ...)
+end
+
+local Run = { ids = {} }
+local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart = os.clock(), matchTick = 0 }
+
+-- membaca wave dari teks GUI (mis. "Wave 5/30")
+local WaveLabel
+local function parseWave(t)
+    t = tostring(t or ""):lower()
+    local n = t:match("^%s*wave%s*:?%s*(%d+)") or t:match("wave%s*:?%s*(%d+)")
+    return n and tonumber(n) or nil
+end
+local function getWave()
+    if WaveLabel and WaveLabel.Parent then
+        local n = parseWave(WaveLabel.Text)
+        if n then return n end
+    end
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if not pg then return nil end
+    for _, l in ipairs(pg:GetDescendants()) do
+        if l:IsA("TextLabel") and l.Visible and not isOwn(l) then
+            local n = parseWave(l.Text)
+            if n then WaveLabel = l return n end
+        end
+    end
+    return nil
+end
+
+-- penanda match: berubah saat Workspace.Contexts berganti (restart/replay/match baru)
+local function contextKey()
+    local c = workspace:FindFirstChild("Contexts")
+    local names = {}
+    if c then
+        for _, ch in ipairs(c:GetChildren()) do names[#names + 1] = ch.Name end
+    end
+    table.sort(names)
+    return table.concat(names, ",") .. (c and "" or ("|" .. tostring(Track.matchTick or 0)))
+end
+
+local function onNewMatch()
+    Track.ids, Track.pending, Track.placed = {}, nil, {}
+    Track.matchStart = os.clock()
+    Run.ids, Run.awaiting = {}, nil
+end
+
+local function applyAutoSkip()
+    if inGame() and (Flags.AutoNext or Flags.AutoSkip) then gcall("SetAutoSkip", true) end
+end
+
 ---------------------------------------------------------------- SPY
 local Spy = { Log = {}, Count = 0, Enabled = true, Learning = nil, Recording = false, Last = "-", Selected = "ClaimReward" }
 local Rec = { Steps = {}, Start = 0 }
-local Track = { ids = {}, pending = nil, confirmed = 0 }
 
 local IGNORE = { "recorder", "ping", "heartbeat", "cursor", "mouse", "camera", "analytic", "latency", "fps" }
 local function isIgnored(remote)
@@ -495,12 +573,17 @@ local function onRemote(remote, method, packed, clock)
         if Spy.Recording then
             local args = {}
             for i = 1, packed.n do args[i] = ser(packed[i]) end
-            st = { t = now - Rec.Start, k = "Place", p = pathOf(remote), m = method, n = packed.n, a = args, nm = tostring(packed[1]) }
+            st = { t = now - Rec.Start, k = "Place", p = pathOf(remote), m = method, n = packed.n, a = args, nm = tostring(packed[1]), w = getWave() }
         end
         Track.pending = { name = tostring(packed[1]), step = st, at = now }
     elseif rn:sub(1, 14) == "SetViewingUnit" then
         local id = packed[2]
-        if type(id) == "number" then
+        if type(id) == "number" and Run.awaiting and (now - Run.awaiting.at) < 8 and not Track.ids[id] then
+            local ast = Run.awaiting.step
+            Run.ids[ast.pi or 0] = id
+            Track.ids[id] = { name = ast.nm or "?", idx = ast.pi }
+            Run.awaiting = nil
+        elseif type(id) == "number" then
             local pd = Track.pending
             if pd and (now - pd.at) < 3 then
                 Track.confirmed = Track.confirmed + 1
@@ -523,10 +606,17 @@ local function onRemote(remote, method, packed, clock)
             local args = {}
             for i = 1, packed.n do args[i] = ser(packed[i]) end
             local k = isUp and "Upgrade" or "Sell"
-            table.insert(Rec.Steps, { t = now - Rec.Start, k = k, p = pathOf(remote), m = method, n = packed.n, a = args, u = info.idx, id = id })
+            table.insert(Rec.Steps, { t = now - Rec.Start, k = k, p = pathOf(remote), m = method, n = packed.n, a = args, u = info.idx, id = id, w = getWave() })
             if Rec.OnStep then Rec.OnStep(#Rec.Steps, k) end
         end
         if (not isUp) and type(id) == "number" then Track.ids[id] = nil end
+    elseif rn:sub(1, 15) == "RequestCutscene" then
+        Track.matchStart = now
+        if Flags.AutoCutscene then
+            task.delay(1.5, function() gcall("SkipMapEntryCutscene") end)
+        end
+    elseif rn:sub(1, 12) == "ReplayLanded" or rn:sub(1, 11) == "RestartGame" then
+        Track.matchTick = (Track.matchTick or 0) + 1
     end
 
     if Spy.Learning and not ignored then
@@ -666,34 +756,16 @@ local function macroInfo(data)
 end
 
 -- ===== remote bawaan game ini (dicari di ReplicatedStorage; akhiran seperti _35 diabaikan) =====
-local RS = game:GetService("ReplicatedStorage")
-local RemoteCache = {}
-local function findRemote(prefix)
-    local c = RemoteCache[prefix]
-    if c and c.Parent then return c end
-    local best
-    for _, d in ipairs(RS:GetDescendants()) do
-        if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
-            if d.Name == prefix then best = d break end
-            if not best and d.Name:sub(1, #prefix) == prefix then best = d end
-        end
+local function goJoinArea()
+    local pos = Config.JoinPos
+    if type(pos) ~= "table" then return end
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    local target = Vector3.new(pos[1], pos[2], pos[3])
+    if (hrp.Position - target).Magnitude > 6 then
+        hrp.CFrame = CFrame.new(target)
+        task.wait(1.5)
     end
-    RemoteCache[prefix] = best
-    return best
-end
-
-local function invoke(remote, ...)
-    local args, n = { ... }, select("#", ...)
-    if remote:IsA("RemoteFunction") then
-        return pcall(function() return remote:InvokeServer(unpack(args, 1, n)) end)
-    end
-    return pcall(function() remote:FireServer(unpack(args, 1, n)) end)
-end
-
-local function gcall(prefix, ...)
-    local r = findRemote(prefix)
-    if not r then return false, "remote '" .. prefix .. "' tidak ditemukan" end
-    return invoke(r, ...)
 end
 
 local function joinMap()
@@ -703,7 +775,10 @@ local function joinMap()
     return gcall("StartLobby")
 end
 
-local Run = { ids = {} }
+local function joinNow()
+    goJoinArea()
+    return joinMap()
+end
 
 local function isFail(ret)
     if ret == false then return true end
@@ -729,13 +804,23 @@ local function placeOnce(step)
     local remote = resolvePath(step.p) or findRemote("PlaceUnit")
     if not remote then return false end
     local args = deserArgs(step.a, step.n)
+    Run.awaiting = { step = step, at = os.clock() } -- game memanggil SetViewingUnit(id) untuk unit baru
     local ok, ret = invoke(remote, unpack(args, 1, step.n))
     if not Track.shownRet then
         Track.shownRet = true
         notify("PlaceUnit hasil", ok and fmtVal(ret) or ("error: " .. tostring(ret)), 6)
     end
-    if not ok or isFail(ret) then return false end
+    if not ok or isFail(ret) then
+        Run.awaiting = nil
+        return false
+    end
     local id = extractId(ret)
+    if not id then
+        local t0 = os.clock()
+        while os.clock() - t0 < 5 and not Run.ids[step.pi or 0] do task.wait(0.1) end
+        id = Run.ids[step.pi or 0]
+    end
+    Run.awaiting = nil
     if id then
         Run.ids[step.pi or 0] = id
         Track.ids[id] = { name = step.nm or "?", idx = step.pi }
@@ -769,17 +854,31 @@ local function runStep(step)
     end
 end
 
-local function playMacroOnce(data)
+local function playMacroOnce(data, key)
     Run.ids = {}
     Run.warned = nil
     Run.noId = nil
     local prev = 0
     for _, step in ipairs(data.steps) do
         if not Flags.PlayMacro then return end
-        local gap = math.clamp((step.t or 0) - prev, 0.25, 60)
+        if key and contextKey() ~= key then return end
+        if Flags.IgnoreTime then
+            task.wait(0.3)
+        else
+            local cur = getWave()
+            if step.w and cur then
+                while Flags.PlayMacro and contextKey() == (key or contextKey()) do
+                    local c = getWave()
+                    if not c or c >= step.w then break end
+                    task.wait(1)
+                end
+                task.wait(0.3)
+            else
+                task.wait(math.clamp((step.t or 0) - prev, 0.25, 60))
+            end
+        end
         prev = step.t or prev
-        task.wait(gap)
-        runStep(step)
+        if Flags.PlayMacro and (not key or contextKey() == key) then runStep(step) end
     end
 end
 
@@ -810,7 +909,6 @@ local function upgradeAll(farmOnly)
     end
 end
 
-local PlacedRun = {}
 local function placeAndUpgrade()
     local data = loadMacro(Config.Macro)
     if data and #data.steps > 0 then
@@ -826,7 +924,8 @@ local function placeAndUpgrade()
         for _, st in ipairs(places) do
             if not Flags.UpgradePlace then return end
             local key = tostring(Config.Macro) .. ":" .. tostring(st.pi) .. ":" .. tostring(st.t)
-            if not PlacedRun[key] and placeOnce(st) then PlacedRun[key] = true end
+            local waveOk = Flags.IgnoreTime or not st.w or (getWave() or 999) >= st.w
+            if waveOk and not Track.placed[key] and placeOnce(st) then Track.placed[key] = true end
             task.wait(0.5)
         end
     end
@@ -877,10 +976,10 @@ local function queueExecute()
     local url = Config.ScriptUrl
     if url and url ~= "" then
         q(('loadstring(game:HttpGet(%q))()'):format(url))
-    elseif hasFS and isfile("Levian Hub/TD.lua") then
-        q('loadstring(readfile("Levian Hub/TD.lua"))()')
+    elseif hasFS and isfile("Levian Hub/GTD.lua") then
+        q('loadstring(readfile("Levian Hub/GTD.lua"))()')
     else
-        notify("Auto Execute", "Isi Script URL di Settings (atau simpan script ke Levian Hub/TD.lua)", 5)
+        notify("Auto Execute", "Isi Script URL di Settings (atau simpan script ke Levian Hub/GTD.lua)", 5)
     end
 end
 
@@ -945,11 +1044,18 @@ do
     s.CreateBox({ Title = "Difficulty", Placeholder = "dif_easy", Default = Config.Difficulty or "dif_easy" }, function(t)
         if trim(t) ~= "" then Config.Difficulty = trim(t) saveConfig() end
     end)
-    tg(s, "AutoJoin", "Auto Join Map", "Set map lalu start lobby otomatis (di lobby)")
+    s.CreateButton({ Title = "Simpan posisi area join (berdiri di area map)" }, function()
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then notify("Joiner", "Karakter belum siap", 3) return end
+        Config.JoinPos = { r3(hrp.Position.X), r3(hrp.Position.Y), r3(hrp.Position.Z) }
+        saveConfig()
+        notify("Joiner", "Posisi area join tersimpan", 3)
+    end)
+    tg(s, "AutoJoin", "Auto Join Map", "Teleport ke area join, set map, lalu start lobby (di lobby)")
     s.CreateButton({ Title = "Join Sekarang" }, function()
-        local ok, why = joinMap()
+        local ok, why = joinNow()
         if not ok then ok, why = act("Join") end
-        notify("Join", ok and "Join dikirim" or ("Gagal: " .. tostring(why)), 4)
+        notify("Join", ok and (Config.JoinPos and "Join dikirim" or "Join dikirim (posisi area belum disimpan)") or ("Gagal: " .. tostring(why)), 5)
     end)
 end
 
@@ -957,10 +1063,16 @@ end
 do
     local p = Main.CreatePage({ Page_Title = "Game" })
     local s = p.CreateSection({ Title = "Game" })
-    tg(s, "AutoNext", "Auto Next", "Lanjut ke stage berikutnya")
+    tg(s, "AutoNext", "Auto Next", "Lanjut ke wave berikutnya (cukup dinyalakan)", function(v)
+        if not inGame() then return end
+        if v then gcall("SetAutoSkip", true) elseif not Flags.AutoSkip then gcall("SetAutoSkip", false) end
+    end)
     tg(s, "AutoReplay", "Auto Replay", "Ulang stage yang sama")
     tg(s, "AutoReturn", "Auto Return Lobby", "Jangan aktif bersamaan dengan Next/Replay")
-    tg(s, "AutoSkip", "Auto Skip Wave", "Skip wave otomatis")
+    tg(s, "AutoSkip", "Auto Skip Wave", "Cukup dinyalakan (SetAutoSkip)", function(v)
+        if not inGame() then return end
+        if v then gcall("SetAutoSkip", true) elseif not Flags.AutoNext then gcall("SetAutoSkip", false) end
+    end)
     tg(s, "AutoStart", "Auto Start", "Mulai match otomatis")
     tg(s, "AutoRestart", "Auto Restart", "Restart match otomatis")
     tg(s, "AutoCutscene", "Auto Skip Cutscene", "Lewati cutscene masuk map")
@@ -980,6 +1092,7 @@ do
     tg(s, "AutoUpgrade", "Auto Upgrade", "Upgrade semua unit milikmu (Learn 'Upgrade')")
     tg(s, "UpgradePlace", "Upgrade and Place", "Taruh unit dari macro terpilih lalu upgrade")
     tg(s, "FocusFarm", "Focus on Farm", "Hanya unit farm yang di-upgrade, farm ditaruh duluan")
+    tg(s, "IgnoreTime", "Ignore Time", "Macro / Upgrade and Place jalan tanpa menunggu wave atau waktu")
     s.CreateBox({ Title = "Kata kunci farm", Placeholder = "farm,bank,cash", Default = Config.FarmKeys }, function(t)
         Config.FarmKeys = tostring(t or "")
         saveConfig()
@@ -1071,11 +1184,10 @@ do
         notify("Unit di macro", #names > 0 and table.concat(names, ", ") or "(tidak ada nama unit terbaca)", 6)
     end)
 
-    PlayToggle = tg(s, "PlayMacro", "Play Macro", "Jalankan macro terpilih (di dalam game)")
-    tg(s, "LoopMacro", "Ulangi Macro (loop)", "Ulang setelah selesai, memakai jeda di bawah")
-    s.CreateSlider({ Title = "Jeda ulang (detik)", Min = 5, Max = 120, Default = Config.LoopDelay or 30 }, function(v)
-        Config.LoopDelay = v
-        saveConfig()
+    PlayToggle = tg(s, "PlayMacro", "Play Macro", "Aktif = macro diulang otomatis tiap match baru", function() Track.macroDone = nil end)
+    s.CreateButton({ Title = "Cek Wave saat ini" }, function()
+        local w = getWave()
+        notify("Wave", w and ("Wave " .. w .. (WaveLabel and (" | " .. WaveLabel:GetFullName()) or "")) or "Wave tidak terbaca (macro memakai waktu)", 6)
     end)
 
     local lblRec = s.CreateLabel({ Title = "Rekaman: -" })
@@ -1317,15 +1429,18 @@ end
 loopFlag("AutoClaim", inLobby, function() act("ClaimReward") end, 5)
 loopFlag("AutoSummon", inLobby, function() act("Summon") end)
 loopFlag("AutoJoin", inLobby, function()
-    local ok = joinMap()
+    local ok = joinNow()
     if not ok then act("Join") end
 end)
-loopFlag("AutoCutscene", inGame, function() gcall("SkipMapEntryCutscene") end)
+loopFlag("AutoCutscene", inGame, function()
+    if os.clock() - (Track.matchStart or 0) < 120 then
+        gcall("SkipMapEntryCutscene")
+        act("Cutscene")
+    end
+end, 0.5)
 
-loopFlag("AutoNext", inGame, function() act("Next") end)
 loopFlag("AutoReplay", inGame, function() act("Replay") end)
 loopFlag("AutoReturn", inGame, function() act("ReturnLobby") end)
-loopFlag("AutoSkip", inGame, function() act("SkipWave") end)
 loopFlag("AutoStart", function() return true end, function() act("Start") end)
 loopFlag("AutoRestart", inGame, function() act("Restart") end)
 
@@ -1334,20 +1449,20 @@ loopFlag("AutoUpgrade", inGame, function()
 end)
 loopFlag("UpgradePlace", inGame, placeAndUpgrade)
 
-task.spawn(function() -- pemutar macro
+task.spawn(function() -- pengawas match + pemutar macro
+    local lastKey = contextKey()
     while true do
-        if Flags.PlayMacro and inGame() then
+        local key = contextKey()
+        if key ~= lastKey then
+            lastKey = key
+            onNewMatch()
+            task.spawn(applyAutoSkip)
+        end
+        if Flags.PlayMacro and inGame() and Track.macroDone ~= key then
             local data = loadMacro(Config.Macro)
             if data and #data.steps > 0 then
-                pcall(playMacroOnce, data)
-                if Flags.PlayMacro then
-                    if Flags.LoopMacro then
-                        task.wait(Config.LoopDelay or 30)
-                    else
-                        PlayToggle.SetValue(false)
-                        notify("Play Macro", "Macro selesai", 3)
-                    end
-                end
+                Track.macroDone = key
+                pcall(playMacroOnce, data, key)
             else
                 PlayToggle.SetValue(false)
                 notify("Play Macro", "Pilih macro yang berisi langkah dulu", 4)
