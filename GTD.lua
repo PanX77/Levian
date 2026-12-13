@@ -951,12 +951,20 @@ local function goJoinArea() return goArea(Config.JoinPos, Config.JoinTarget, "jo
 
 local function selectedPad()
     if #Pads.list == 0 then scanPads() end
-    local g = Pads.groups[Config.JoinMode or ""]
-    local pd = g and g[Config.JoinPad or 1]
+    local function pick()
+        local mode = Config.JoinMode
+        if not (mode and Pads.groups[mode]) then
+            mode = Pads.groups["Play (Classic)"] and "Play (Classic)" or Pads.order[1]
+        end
+        local g = mode and Pads.groups[mode]
+        if not g then return nil end
+        local idx = (mode == Config.JoinMode) and (Config.JoinPad or 1) or 1
+        return g[idx] or g[1]
+    end
+    local pd = pick()
     if pd and not pd.part.Parent then
         scanPads()
-        g = Pads.groups[Config.JoinMode or ""]
-        pd = g and g[Config.JoinPad or 1]
+        pd = pick()
     end
     return pd
 end
@@ -988,6 +996,48 @@ local function goPad(pd)
     return true
 end
 
+local function lobbySuffixes()
+    local out, seen = {}, {}
+    for _, d in ipairs(RS:GetDescendants()) do
+        if d:IsA("RemoteFunction") or d:IsA("RemoteEvent") then
+            local n = d.Name:match("^LobbySetMap_(%d+)$")
+            if n and not seen[n] then
+                seen[n] = true
+                out[#out + 1] = n
+            end
+        end
+    end
+    table.sort(out, function(a, b) return tonumber(a) < tonumber(b) end)
+    return out
+end
+
+-- pad dianggap sudah diset kalau tulisan "Pick a ..." di papannya hilang
+local function padPicked(pd)
+    for _, d in ipairs(pd.model:GetDescendants()) do
+        if d:IsA("TextLabel") and d.Text:lower():find("pick a", 1, true) then return false end
+    end
+    return true
+end
+
+-- cari suffix remote milik pad ini: satu-satunya remote, atau coba satu per satu dan cek papan pad
+local function probeSuffix(pd)
+    local list = lobbySuffixes()
+    for _ = 1, 3 do
+        if #list > 0 then break end
+        task.wait(1)
+        list = lobbySuffixes()
+    end
+    if #list == 1 then return list[1] end
+    for _, n in ipairs(list) do
+        local ok, ret = gcall("LobbySetMap_" .. n .. "$", Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
+        if ok and ret ~= false then
+            task.wait(0.7)
+            if padPicked(pd) then return n end
+        end
+    end
+    return nil
+end
+
 local function joinMap(suffix)
     local sfx = suffix and ("_" .. suffix .. "$") or ""
     local ok, err = gcall("LobbySetMap" .. (sfx ~= "" and sfx or ""), Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
@@ -1003,6 +1053,14 @@ local function joinNow()
     if pd then
         goPad(pd)
         sx = sx or Config.PadSuffix[pd.key]
+        if not sx then
+            sx = probeSuffix(pd)
+            if sx then
+                Config.PadSuffix[pd.key] = sx
+                saveConfig()
+                notify("Pad lobby", pd.key .. " memakai remote _" .. sx, 4)
+            end
+        end
     else
         goJoinArea()
     end
@@ -1596,7 +1654,7 @@ do
         Config.JoinSuffix = trim(t)
         saveConfig()
     end)
-    tg(s, "AutoJoin", "Auto Join Map", "Masuk ke pad terpilih, set map, lalu start lobby (di lobby)")
+    tg(s, "AutoJoin", "Auto Join Map", "Otomatis: masuk ke pad (default Play pad 1), set map, start lobby")
     s.CreateButton({ Title = "Join Sekarang" }, function()
         task.spawn(function()
             local ok, why = joinNow()
