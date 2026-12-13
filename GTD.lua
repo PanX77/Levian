@@ -59,7 +59,7 @@ if type(Config.Learned) ~= "table" then Config.Learned = {} end
 if type(Config.Buttons) ~= "table" then Config.Buttons = {} end
 Config.LobbyPlaceId = LOBBY_ID
 Config.ClickMode = Config.ClickMode or "Auto"
-if type(Config.PadSuffix) ~= "table" then Config.PadSuffix = {} end
+Config.PadSuffix = {} -- tidak dipakai lagi (remote ditentukan dari atribut LobbyId)
 if Config.ScriptUrl == nil or Config.ScriptUrl == "" then Config.ScriptUrl = SCRIPT_URL end
 local Flags = Config.Flags
 
@@ -555,7 +555,7 @@ local MODE_NAMES = {
     { "winter", "New Santa Showdown (Event)" }, { "santa", "New Santa Showdown (Event)" },
     { "corn", "Corn Maze" }, { "survival", "Survival Mode" }, { "morph", "Morph Mode" },
     { "cave", "Cave Clash" }, { "modifier", "Modifiers" }, { "sandbox", "Sandbox Mode" },
-    { "endless", "Endless Mode" }, { "pvp", "PVP" }, { "garden", "Play (Classic)" }, { "farm", "Play (Classic)" },
+    { "endless", "Endless Mode" }, { "pvp", "PVP" }, { "underground", "Underground (Boss)" }, { "tunnel", "Tunnel (Story Boss)" }, { "garden", "Play (Classic)" }, { "farm", "Play (Classic)" },
 }
 local function modeName(pathLower, fallback)
     for _, m in ipairs(MODE_NAMES) do
@@ -590,13 +590,16 @@ local function scanPads()
                 local fl = container:GetFullName():lower()
                 local mode = modeName(fl, nil)
                 local kind
+                if model:GetAttribute("IsTeleporter") == true then
+                    kind = fl:find("trad", 1, true) and "Trading Arena" or "Teleporter"
+                end
                 if not mode then
                     local cn = container.Name:lower()
                     if fl:find("trad", 1, true) or cn == "map" then kind = "Trading Arena"
                     elseif fl:find("afk", 1, true) or cn == "model" then kind = "AFK" end
                     mode = container.Name
                 end
-                local entry = { part = d, model = model, pos = d.Position, mode = mode, cap = parseCap(model) }
+                local entry = { part = d, model = model, pos = d.Position, mode = mode, cap = tonumber(model:GetAttribute("MaxPlayers")) or parseCap(model), lobbyId = model:GetAttribute("LobbyId") }
                 if kind then tele[kind] = tele[kind] or entry else list[#list + 1] = entry end
             end
         end
@@ -722,19 +725,6 @@ local function onRemote(remote, method, packed, clock)
     -- pelacak unit (khusus game ini): PlaceUnit -> SetViewingUnit(ctx, id) -> UpgradeUnit(id)
     local rn = remote.Name
     local now = clock or os.clock()
-    local sfx = rn:match("^LobbySetMap_(%d+)") or rn:match("^StartLobby_(%d+)") or rn:match("^LobbySetPvpFormat_(%d+)")
-    if sfx then
-        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-        if hrp then
-            if #Pads.list == 0 then scanPads() end
-            local pd = nearestPad(hrp.Position, 14)
-            if pd and Config.PadSuffix[pd.key] ~= sfx then
-                Config.PadSuffix[pd.key] = sfx
-                saveConfig()
-                notify("Pad lobby", pd.key .. " memakai remote _" .. sfx, 5)
-            end
-        end
-    end
     if rn:sub(1, 9) == "PlaceUnit" then
         local st
         if Spy.Recording then
@@ -1079,15 +1069,42 @@ local function probeSuffix(pd)
     return nil
 end
 
-local function joinMap(suffix, pvp)
+-- map yang boleh dipilih di pad ini (atribut AllowedMaps / EndlessMaps)
+local function padMap(pd)
+    local want = Config.MapId or "map_farm"
+    if not pd then return want, nil end
+    local raw = pd.model:GetAttribute("AllowedMaps") or pd.model:GetAttribute("EndlessMaps")
+    local allowed = {}
+    if type(raw) == "string" then
+        for m in raw:gmatch("[^;]+") do allowed[#allowed + 1] = m end
+    end
+    if #allowed == 0 then return want, nil end
+    for _, m in ipairs(allowed) do
+        if m == want then return want, allowed end
+    end
+    return pd.model:GetAttribute("DefaultMap") or allowed[1], allowed
+end
+
+local function joinMap(suffix, pd)
     local sfx = suffix and ("_" .. suffix .. "$") or ""
-    if pvp then
+    local model = pd and pd.model
+    if pd and pd.mode == "PVP" then
         local ok, err = gcall("LobbySetPvpFormat" .. sfx, Config.PvpFormat or "1v1")
         if not ok then return false, err end
         task.wait(0.8)
         return gcall("StartLobby" .. sfx)
     end
-    local ok, err = gcall("LobbySetMap" .. sfx, Config.MapId or "map_farm", diffArg(), Flags.JoinGlobal == true, modArg())
+    -- pad dengan map tetap (Underground, tunnel) cukup di-start
+    if model and model:GetAttribute("CanPickMap") ~= true then
+        return gcall("StartLobby" .. sfx)
+    end
+    local map = padMap(pd)
+    local diff = diffArg()
+    if model and model:GetAttribute("Mode") ~= nil then diff = nil end -- Endless / Sandbox tanpa difficulty
+    local global = Flags.JoinGlobal == true and not (model and model:GetAttribute("GlobalEnabled") == false)
+    local mod = nil
+    if (not model) or model:GetAttribute("ModifiersEnabled") == true then mod = modArg() end
+    local ok, err = gcall("LobbySetMap" .. sfx, map, diff, global, mod)
     if not ok then return false, err end
     task.wait(0.8)
     return gcall("StartLobby" .. sfx)
@@ -1097,22 +1114,16 @@ local function joinNow()
     local pd = selectedPad()
     local sx = Config.JoinSuffix
     if sx == "" then sx = nil end
-    local pvp = pd and pd.mode == "PVP"
     if pd then
         goPad(pd)
-        sx = sx or Config.PadSuffix[pd.key]
-        if not sx and not pvp then
+        if not sx and pd.lobbyId then sx = tostring(pd.lobbyId) end -- remote = LobbyId pad
+        if not sx and pd.mode ~= "PVP" then
             sx = probeSuffix(pd)
-            if sx then
-                Config.PadSuffix[pd.key] = sx
-                saveConfig()
-                notify("Pad lobby", pd.key .. " memakai remote _" .. sx, 4)
-            end
         end
     else
         goJoinArea()
     end
-    return joinMap(sx, pvp)
+    return joinMap(sx, pd)
 end
 
 local function summonNow(event)
@@ -1658,7 +1669,7 @@ end
 do
     local p = Main.CreatePage({ Page_Title = "Joiner" })
     local s = p.CreateSection({ Title = "Joiner" })
-    local ddMode, ddPad
+    local ddMode, ddPad, ddMap
     local CLASSIC = { "Area 1 - Solo", "Area 2 - Duo", "Area 3 - Trio", "Area 4 - Squad" }
     local MAPS = { "map_farm", "map_toxic", "map_graveyard", "map_back_garden", "map_space", "map_dojo", "map_christmas",
         "map_volcano", "map_fantasy", "map_underwater", "map_island", "map_santa_workshop", "map_halloween_event26",
@@ -1674,6 +1685,11 @@ do
         end
         return out
     end
+    local function refreshMaps()
+        local pd = (#Pads.list > 0) and selectedPad() or nil
+        local _, allowed = padMap(pd)
+        if ddMap then ddMap.Refresh(allowed or MAPS) end
+    end
     local function applySelection()
         ddMode.Refresh(Pads.order)
         if Config.JoinMode and Pads.groups[Config.JoinMode] then
@@ -1681,6 +1697,7 @@ do
             local lbl = padLabels(Config.JoinMode)[Config.JoinPad or 1]
             if lbl then ddPad.SetValue(lbl) end
         end
+        refreshMaps()
     end
     local function doScan(silent)
         scanPads()
@@ -1704,14 +1721,16 @@ do
         Config.JoinMode = v
         saveConfig()
         if ddPad then ddPad.Refresh(padLabels(v)) end
+        refreshMaps()
     end)
     ddPad = s.CreateDropdown({ Title = "Area pembuatan (pad)", List = {} }, function(v)
         Config.JoinPad = tonumber(tostring(v):match("^(%d+)")) or 1
         saveConfig()
+        refreshMaps()
     end)
     s.CreateButton({ Title = "Scan area lobby" }, function() task.spawn(doScan, false) end)
 
-    s.CreateDropdown({ Title = "Map", List = MAPS, Default = Config.MapId or "map_farm" }, function(v)
+    ddMap = s.CreateDropdown({ Title = "Map", List = MAPS, Default = Config.MapId or "map_farm" }, function(v)
         Config.MapId = v
         saveConfig()
     end)
