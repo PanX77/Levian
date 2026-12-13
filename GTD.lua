@@ -485,7 +485,7 @@ local function gcall(prefix, ...)
 end
 
 local Run = { ids = {} }
-local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart = os.clock(), matchTick = 0 }
+local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart = os.clock(), matchTick = 0, autoPlaced = 0, autoPos = {} }
 
 -- membaca wave dari teks GUI (mis. "Wave 5/30")
 local WaveLabel
@@ -530,6 +530,7 @@ end
 
 local function onNewMatch()
     Track.ids, Track.pending, Track.placed = {}, nil, {}
+    Track.autoPlaced, Track.autoPos, Track.autoTry, Track.path, Track.enemyCont = 0, {}, 0, nil, nil
     Track.matchStart = os.clock()
     Run.ids, Run.awaiting = {}, nil
 end
@@ -604,6 +605,7 @@ local function onRemote(remote, method, packed, clock)
             for i = 1, packed.n do args[i] = ser(packed[i]) end
             st = { t = now - Rec.Start, k = "Place", p = pathOf(remote), m = method, n = packed.n, a = args, nm = tostring(packed[1]), w = getWave() }
         end
+        Track.lastPlaceName = tostring(packed[1])
         Track.pending = { name = tostring(packed[1]), step = st, at = now }
     elseif rn:sub(1, 14) == "SetViewingUnit" then
         local id = packed[2]
@@ -784,6 +786,26 @@ local function macroInfo(data)
 end
 
 -- ===== remote bawaan game ini (dicari di ReplicatedStorage; akhiran seperti _35 diabaikan) =====
+local function triggerInst(inst, kind)
+    if not inst then return false end
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if kind == "Prompt" and fireproximityprompt then
+        return (pcall(fireproximityprompt, inst))
+    elseif kind == "Click" and fireclickdetector then
+        return (pcall(fireclickdetector, inst))
+    elseif firetouchinterest and hrp then
+        local part = inst:IsA("BasePart") and inst or inst.Parent
+        if part and part:IsA("BasePart") then
+            return (pcall(function()
+                firetouchinterest(hrp, part, 0)
+                task.wait(0.2)
+                firetouchinterest(hrp, part, 1)
+            end))
+        end
+    end
+    return false
+end
+
 local function goJoinArea()
     local pos = Config.JoinPos
     if type(pos) ~= "table" then return end
@@ -793,6 +815,12 @@ local function goJoinArea()
     if (hrp.Position - target).Magnitude > 6 then
         hrp.CFrame = CFrame.new(target)
         task.wait(1.5)
+    end
+    local jt = Config.JoinTarget
+    if type(jt) == "table" and os.clock() - (Track.lastTrigger or 0) > 10 then
+        Track.lastTrigger = os.clock()
+        triggerInst(resolvePath(jt.path), jt.kind)
+        task.wait(1)
     end
 end
 
@@ -960,6 +988,264 @@ local function placeAndUpgrade()
     upgradeAll(Flags.FocusFarm)
 end
 
+---------------------------------------------------------------- AUTO PLAY (placement dekat jalur musuh)
+local function pathInfo(pts)
+    local seg, total = {}, 0
+    for i = 1, #pts - 1 do
+        local d = (pts[i + 1] - pts[i]).Magnitude
+        seg[i] = d
+        total = total + d
+    end
+    return seg, total
+end
+
+local function pointAt(pts, seg, total, dist)
+    dist = math.clamp(dist, 0, total)
+    for i = 1, #seg do
+        if dist <= seg[i] or i == #seg then
+            local a, b = pts[i], pts[i + 1]
+            local t = seg[i] > 0 and math.clamp(dist / seg[i], 0, 1) or 0
+            local d = b - a
+            d = Vector3.new(d.X, 0, d.Z)
+            d = d.Magnitude > 0 and d.Unit or Vector3.new(1, 0, 0)
+            return a:Lerp(b, t), d
+        end
+        dist = dist - seg[i]
+    end
+end
+
+local function orderParts(parts)
+    local numbered = true
+    for _, pt in ipairs(parts) do
+        if not pt.Name:match("%d+%s*$") then numbered = false break end
+    end
+    if numbered then
+        table.sort(parts, function(a, b)
+            return tonumber(a.Name:match("(%d+)%s*$")) < tonumber(b.Name:match("(%d+)%s*$"))
+        end)
+        return parts, true
+    end
+    local c = Vector3.new(0, 0, 0)
+    for _, pt in ipairs(parts) do c = c + pt.Position end
+    c = c / #parts
+    local start, sd = parts[1], -1
+    for _, pt in ipairs(parts) do
+        local d = (pt.Position - c).Magnitude
+        if d > sd then start, sd = pt, d end
+    end
+    local out, used = { start }, { [start] = true }
+    while #out < #parts do
+        local last, nxt, nd = out[#out], nil, nil
+        for _, pt in ipairs(parts) do
+            if not used[pt] then
+                local d = (pt.Position - last.Position).Magnitude
+                if not nd or d < nd then nxt, nd = pt, d end
+            end
+        end
+        out[#out + 1] = nxt
+        used[nxt] = true
+    end
+    return out, false
+end
+
+-- cari folder waypoint/jalur di workspace
+local function detectWaypoints()
+    local words = { "waypoint", "path", "route", "checkpoint", "node", "track", "lane" }
+    local best, bestScore
+    local n = 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        n = n + 1
+        if n % 3000 == 0 then task.wait() end
+        if d:IsA("Folder") or d:IsA("Model") then
+            local nm = d.Name:lower()
+            for _, w in ipairs(words) do
+                if nm:find(w, 1, true) then
+                    local parts = {}
+                    for _, c in ipairs(d:GetChildren()) do
+                        if c:IsA("BasePart") then parts[#parts + 1] = c end
+                    end
+                    if #parts >= 3 then
+                        local ordered, numbered = orderParts(parts)
+                        local score = #ordered + (numbered and 100 or 0)
+                        if not bestScore or score > bestScore then best, bestScore = ordered, score end
+                    end
+                    break
+                end
+            end
+        end
+    end
+    if not best then return nil end
+    local pts = {}
+    for _, pt in ipairs(best) do pts[#pts + 1] = pt.Position end
+    return pts
+end
+
+local function findEnemyContainer()
+    local words = { "enem", "mob", "npc", "zombie", "monster", "creep", "minion" }
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("Folder") then
+            local nm = d.Name:lower()
+            for _, w in ipairs(words) do
+                if nm:find(w, 1, true) then return d end
+            end
+        end
+    end
+end
+
+-- cadangan: ikuti satu musuh dari spawn sampai hilang, simpan lintasannya sebagai jalur
+local function observeEnemyPath()
+    local cont = Track.enemyCont
+    if not (cont and cont.Parent) then
+        if os.clock() - (Track.enemyTry or 0) < 15 then return end
+        Track.enemyTry = os.clock()
+        Track.enemyCont = findEnemyContainer()
+        return
+    end
+    local target
+    for _, m in ipairs(cont:GetChildren()) do
+        if m:IsA("Model") then target = m break end
+    end
+    if not target then return end
+    local pts, last = {}, nil
+    while target.Parent and Flags.AutoPlay and #pts < 400 do
+        local ok, pp = pcall(function() return target:GetPivot().Position end)
+        if ok and (not last or (pp - last).Magnitude > 4) then
+            pts[#pts + 1] = pp
+            last = pp
+        end
+        task.wait(0.4)
+    end
+    if #pts >= 5 then Track.path = pts end
+end
+
+-- jalur spawn -> base (titik manual lebih diutamakan)
+local function getPath()
+    local pts = Track.path
+    if not pts then
+        if type(Config.PathPoints) == "table" and #Config.PathPoints >= 2 then
+            pts = {}
+            for _, pp in ipairs(Config.PathPoints) do pts[#pts + 1] = Vector3.new(pp[1], pp[2], pp[3]) end
+        elseif os.clock() - (Track.pathTry or 0) > 20 then
+            Track.pathTry = os.clock()
+            pts = detectWaypoints()
+        end
+        Track.path = pts
+    end
+    if pts and Flags.PathReverse then
+        local rev = {}
+        for i = #pts, 1, -1 do rev[#rev + 1] = pts[i] end
+        return rev
+    end
+    return pts
+end
+
+local function placeCandidates(pts, frac)
+    local seg, total = pathInfo(pts)
+    if total <= 0 then return {} end
+    local base = frac * total
+    local list = {}
+    for _, along in ipairs({ 0, 6, -6, 12, -12 }) do
+        local pp, dir = pointAt(pts, seg, total, base + along)
+        local right = Vector3.new(-dir.Z, 0, dir.X)
+        for _, lat in ipairs({ 8, 12, 16 }) do
+            for _, side in ipairs({ 1, -1 }) do
+                list[#list + 1] = pp + right * (lat * side)
+            end
+        end
+    end
+    return list
+end
+
+local function groundAt(pos)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LP.Character }
+    local r = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -200, 0), params)
+    return r and r.Position or pos
+end
+
+local function tooClose(pos)
+    for _, q in ipairs(Track.autoPos) do
+        if Vector3.new(q.X - pos.X, 0, q.Z - pos.Z).Magnitude < 5 then return true end
+    end
+    return false
+end
+
+-- taruh satu unit; sukses kalau game mengirim ID unit baru (SetViewingUnit) atau remote mengembalikan hasil
+local function placeAt(unitName, pos)
+    local remote = findRemote("PlaceUnit")
+    if not remote then return false end
+    Track.autoSeq = (Track.autoSeq or 100000) + 1
+    local step = { pi = Track.autoSeq, nm = unitName }
+    local cf = CFrame.new(pos) * CFrame.Angles(0, math.rad(180), 0)
+    Run.awaiting = { step = step, at = os.clock() }
+    local ok, ret = invoke(remote, unitName, { CF = cf, WasFastPlaced = false, Position = pos, Attempt = 1, Valid = true, Rotation = 180 })
+    local id
+    if ok and not isFail(ret) then
+        id = extractId(ret)
+        if not id then
+            local t0 = os.clock()
+            while os.clock() - t0 < 2.5 and not Run.ids[step.pi] do task.wait(0.1) end
+            id = Run.ids[step.pi]
+        end
+    end
+    Run.awaiting = nil
+    if id then
+        Run.ids[step.pi] = id
+        Track.ids[id] = { name = unitName, idx = step.pi }
+        return true
+    end
+    return ok and ret == true
+end
+
+local function autoPlayStep()
+    if (Track.autoPlaced or 0) >= (Config.MaxAuto or 6) then return end
+    local names = {}
+    for w in tostring(Config.AutoUnits or ""):gmatch("[^,]+") do
+        w = trim(w)
+        if w ~= "" then names[#names + 1] = w end
+    end
+    if #names == 0 and Track.lastPlaceName then names[1] = Track.lastPlaceName end
+    if #names == 0 then
+        if not Track.warnUnits then
+            Track.warnUnits = true
+            notify("Auto Play", "Isi nama unit di kolom 'Unit auto play' (atau taruh 1 unit manual dulu)", 6)
+        end
+        return
+    end
+    local pts = getPath()
+    if not pts then
+        observeEnemyPath()
+        pts = getPath()
+    end
+    if not pts then
+        if os.clock() - (Track.warnPath or -100) > 30 then
+            Track.warnPath = os.clock()
+            notify("Auto Play", "Jalur musuh belum ketemu. Tandai titik jalur manual (tab Auto Play) atau tunggu musuh lewat.", 7)
+        end
+        return
+    end
+    local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1))
+    if #list == 0 then return end
+    local name = names[((Track.autoPlaced or 0) % #names) + 1]
+    local start, tried = Track.autoTry or 0, 0
+    for k = 0, #list - 1 do
+        if not Flags.AutoPlay then return end
+        local pos = groundAt(list[(start + k) % #list + 1])
+        if not tooClose(pos) then
+            tried = tried + 1
+            Track.autoTry = start + k + 1
+            if placeAt(name, pos) then
+                Track.autoPlaced = (Track.autoPlaced or 0) + 1
+                table.insert(Track.autoPos, pos)
+                return
+            end
+            if tried >= 4 then return end
+            task.wait(0.3)
+        end
+    end
+end
+
 ---------------------------------------------------------------- SETTINGS: REJOIN / ANTI AFK
 LP.Idled:Connect(function()
     pcall(function()
@@ -1114,13 +1400,46 @@ end
 do
     local p = Main.CreatePage({ Page_Title = "Auto Play" })
     local s = p.CreateSection({ Title = "Auto Play" })
-    tg(s, "AutoPlay", "Auto Play", "Tekan auto play bawaan game (Learn 'AutoPlay')", function()
-        if inGame() then act("AutoPlay") end
+    tg(s, "AutoPlay", "Auto Play", "Taruh unit otomatis di dekat jalur musuh")
+    s.CreateSlider({ Title = "Posisi placement (%)", Min = 1, Max = 100, Default = Config.PlacePct or 15 }, function(v)
+        Config.PlacePct = v
+        saveConfig()
+    end)
+    s.CreateLabel({ Title = "1% = dekat spawn musuh | 100% = dekat base" })
+    s.CreateBox({ Title = "Unit auto play (pisah koma)", Placeholder = "unit_tomato_plant", Default = Config.AutoUnits or "unit_tomato_plant" }, function(t)
+        Config.AutoUnits = tostring(t or "")
+        saveConfig()
+    end)
+    s.CreateSlider({ Title = "Maks unit auto play", Min = 1, Max = 30, Default = Config.MaxAuto or 6 }, function(v)
+        Config.MaxAuto = v
+        saveConfig()
+    end)
+    tg(s, "PathReverse", "Balik arah jalur", "Aktifkan jika 1% ternyata dekat base")
+    s.CreateButton({ Title = "Cek jalur" }, function()
+        local pts = getPath()
+        if not pts then notify("Jalur", "Belum ketemu (tandai titik manual atau tunggu musuh lewat)", 6) return end
+        local _, total = pathInfo(pts)
+        local a, b = pts[1], pts[#pts]
+        notify("Jalur", ("%d titik | %d studs | spawn (%d,%d,%d) > base (%d,%d,%d)"):format(#pts, total, a.X, a.Y, a.Z, b.X, b.Y, b.Z), 8)
+    end)
+    s.CreateButton({ Title = "Tandai titik jalur (urut spawn ke base)" }, function()
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then notify("Jalur", "Karakter belum siap", 3) return end
+        if type(Config.PathPoints) ~= "table" then Config.PathPoints = {} end
+        table.insert(Config.PathPoints, { r3(hrp.Position.X), r3(hrp.Position.Y), r3(hrp.Position.Z) })
+        Track.path = nil
+        saveConfig()
+        notify("Jalur manual", "Titik #" .. #Config.PathPoints .. " disimpan", 3)
+    end)
+    s.CreateButton({ Title = "Reset jalur manual" }, function()
+        Config.PathPoints = {}
+        Track.path = nil
+        saveConfig()
+        notify("Jalur manual", "Dihapus, kembali ke deteksi otomatis", 3)
     end)
     tg(s, "AutoUpgrade", "Auto Upgrade", "Upgrade semua unit milikmu (Learn 'Upgrade')")
     tg(s, "UpgradePlace", "Upgrade and Place", "Taruh unit dari macro terpilih lalu upgrade")
     tg(s, "FocusFarm", "Focus on Farm", "Hanya unit farm yang di-upgrade, farm ditaruh duluan")
-    tg(s, "IgnoreTime", "Ignore Time", "Macro / Upgrade and Place jalan tanpa menunggu wave atau waktu")
     s.CreateBox({ Title = "Kata kunci farm", Placeholder = "farm,bank,cash", Default = Config.FarmKeys }, function(t)
         Config.FarmKeys = tostring(t or "")
         saveConfig()
@@ -1213,6 +1532,7 @@ do
     end)
 
     PlayToggle = tg(s, "PlayMacro", "Play Macro", "Aktif = macro diulang otomatis tiap match baru", function() Track.macroDone = nil end)
+    tg(s, "IgnoreTime", "Ignore Time", "Macro jalan tanpa menunggu wave atau waktu")
     s.CreateButton({ Title = "Cek Wave saat ini" }, function()
         local w = getWave()
         notify("Wave", w and ("Wave " .. w .. (WaveLabel and (" | " .. WaveLabel:GetFullName()) or "")) or "Wave tidak terbaca (macro memakai waktu)", 6)
@@ -1445,6 +1765,176 @@ do
     end)
 end
 
+-- 9. Spy Lobby
+do
+    local p = Main.CreatePage({ Page_Title = "Spy Lobby" })
+    local s = p.CreateSection({ Title = "Area interaksi (lobby)" })
+    local recs, byLabel = {}, {}
+    local ddArea = s.CreateDropdown({ Title = "Hasil scan", List = {} }, function() end)
+    local NAMEWORDS = { "zone", "area", "pad", "teleport", "portal", "lobby", "queue", "join", "match", "start", "map", "trigger", "interact", "hitbox", "enter", "elevator", "door", "gate" }
+
+    local function myPos()
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        return hrp and hrp.Position
+    end
+
+    local function ctxTexts(part)
+        local out, cnt = {}, 0
+        local root = part:FindFirstAncestorOfClass("Model") or part.Parent
+        if root then
+            for _, d in ipairs(root:GetDescendants()) do
+                cnt = cnt + 1
+                if cnt > 400 or #out >= 4 then break end
+                if d:IsA("TextLabel") and d.Text ~= "" then out[#out + 1] = (d.Text:gsub("%s+", " ")) end
+            end
+        end
+        return table.concat(out, " | ")
+    end
+
+    local function attrsOf(inst)
+        local out = {}
+        for k, v in pairs(inst:GetAttributes()) do
+            out[#out + 1] = k .. "=" .. tostring(v)
+            if #out >= 6 then break end
+        end
+        return table.concat(out, ", ")
+    end
+
+    local function scan()
+        recs = {}
+        local me = myPos()
+        local seen = {}
+        local function add(kind, inst, part, extra)
+            if not part or not part:IsA("BasePart") or seen[inst] then return end
+            seen[inst] = true
+            recs[#recs + 1] = { kind = kind, inst = inst, part = part, extra = extra or "", dist = me and (part.Position - me).Magnitude or 0 }
+        end
+        local n = 0
+        for _, d in ipairs(workspace:GetDescendants()) do
+            n = n + 1
+            if n % 3000 == 0 then task.wait() end
+            if d:IsA("ProximityPrompt") then
+                local part = d.Parent
+                if part and not part:IsA("BasePart") then
+                    part = part:IsA("Attachment") and part.Parent or part:FindFirstChildWhichIsA("BasePart", true)
+                end
+                add("Prompt", d, part, ("Action='%s' Object='%s' Hold=%s Jarak=%s"):format(d.ActionText, d.ObjectText, tostring(d.HoldDuration), tostring(d.MaxActivationDistance)))
+            elseif d:IsA("ClickDetector") then
+                add("Click", d, d.Parent, "Jarak=" .. tostring(d.MaxActivationDistance))
+            elseif d:IsA("TouchTransmitter") then
+                add("Touch", d.Parent, d.Parent, "TouchInterest")
+            elseif d:IsA("BasePart") then
+                local nm = d.Name:lower()
+                for _, w in ipairs(NAMEWORDS) do
+                    if nm:find(w, 1, true) and ((not d.CanCollide) or d.Transparency > 0.3) then
+                        add("Zona?", d, d, "CanCollide=" .. tostring(d.CanCollide) .. " Transparansi=" .. tostring(d.Transparency))
+                        break
+                    end
+                end
+            end
+        end
+        table.sort(recs, function(a, b) return a.dist < b.dist end)
+        local caps, cnt, final = { Touch = 60, ["Zona?"] = 40 }, {}, {}
+        for _, r in ipairs(recs) do
+            cnt[r.kind] = (cnt[r.kind] or 0) + 1
+            if not caps[r.kind] or cnt[r.kind] <= caps[r.kind] then final[#final + 1] = r end
+        end
+        recs = final
+        local list = {}
+        byLabel = {}
+        for i, r in ipairs(recs) do
+            if i <= 60 then
+                r.text = ctxTexts(r.part)
+                r.attrs = attrsOf(r.inst)
+            end
+            local label = ("#%d [%s] %s (%dm)"):format(i, r.kind, r.inst:GetFullName():sub(-55), r.dist)
+            list[#list + 1] = label
+            byLabel[label] = r
+        end
+        ddArea.Refresh(list)
+        local c = {}
+        for _, r in ipairs(recs) do c[r.kind] = (c[r.kind] or 0) + 1 end
+        local parts = {}
+        for k, v in pairs(c) do parts[#parts + 1] = k .. " " .. v end
+        notify("Scan lobby", #recs > 0 and table.concat(parts, ", ") or "Tidak ada area interaksi ditemukan", 6)
+    end
+
+    local function sel()
+        local v = ddArea.GetValue()
+        local r = v and byLabel[v]
+        if not r then notify("Spy Lobby", "Pilih hasil scan dulu", 3) end
+        return r
+    end
+
+    local function reportOf(r)
+        local pp, sz = r.part.Position, r.part.Size
+        return ("[%s] %s\n  pos=(%.1f, %.1f, %.1f) size=(%.1f, %.1f, %.1f) jarak=%dm\n  %s\n  teks: %s\n  atribut: %s"):format(
+            r.kind, r.inst:GetFullName(), pp.X, pp.Y, pp.Z, sz.X, sz.Y, sz.Z, r.dist, r.extra, r.text or "-", r.attrs or "-")
+    end
+
+    s.CreateButton({ Title = "Scan Lobby (area interaksi)" }, function() task.spawn(scan) end)
+    s.CreateButton({ Title = "Teleport ke area terpilih" }, function()
+        local r = sel()
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if r and hrp then hrp.CFrame = CFrame.new(r.part.Position + Vector3.new(0, r.part.Size.Y / 2 + 3, 0)) end
+    end)
+    s.CreateButton({ Title = "Trigger area terpilih" }, function()
+        local r = sel()
+        if r then
+            local ok = triggerInst(r.inst, r.kind)
+            notify("Trigger", ok and "Terkirim" or "Gagal (executor tidak mendukung / bukan tipe yang bisa di-trigger)", 4)
+        end
+    end)
+    s.CreateButton({ Title = "Pakai sebagai area Join" }, function()
+        local r = sel()
+        if not r then return end
+        local pp = r.part.Position
+        Config.JoinPos = { r3(pp.X), r3(pp.Y + r.part.Size.Y / 2 + 3), r3(pp.Z) }
+        Config.JoinTarget = { path = pathOf(r.inst), kind = r.kind }
+        saveConfig()
+        notify("Joiner", "Area join disimpan (teleport + trigger saat Join)", 4)
+    end)
+    s.CreateButton({ Title = "Copy semua hasil scan" }, function()
+        local lines = {}
+        for _, r in ipairs(recs) do lines[#lines + 1] = reportOf(r) end
+        notify("Spy Lobby", copy(table.concat(lines, "\n\n")) and (#lines .. " area disalin") or "Clipboard tidak didukung", 4)
+    end)
+
+    -- spy live: prompt yang muncul & area sentuh yang diinjak karakter
+    local logs, lastLog, conns = {}, {}, {}
+    local lblEv = s.CreateLabel({ Title = "Interaksi terakhir: -" })
+    local function addLog(kind, inst, extra)
+        local key = kind .. inst:GetFullName()
+        if lastLog[key] and os.clock() - lastLog[key] < 2 then return end
+        lastLog[key] = os.clock()
+        logs[#logs + 1] = ("[%s] %s %s%s"):format(os.date("%H:%M:%S"), kind, inst:GetFullName(), extra or "")
+        if #logs > 100 then table.remove(logs, 1) end
+        lblEv.SetText("Interaksi terakhir: " .. kind .. " " .. inst.Name)
+    end
+    local function connectChar(ch)
+        local hrp = ch:WaitForChild("HumanoidRootPart", 5)
+        if not hrp then return end
+        conns[#conns + 1] = hrp.Touched:Connect(function(other)
+            if other and other.Parent and other:FindFirstChild("TouchInterest") then
+                addLog("Touch", other, (" pos=(%d,%d,%d)"):format(other.Position.X, other.Position.Y, other.Position.Z))
+            end
+        end)
+    end
+    s.CreateToggle({ Title = "Spy interaksi karakter (live)", Desc = "Catat prompt & area sentuh yang kamu dekati/injak" }, function(v)
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        conns = {}
+        if not v then return end
+        local PPS = game:GetService("ProximityPromptService")
+        conns[#conns + 1] = PPS.PromptShown:Connect(function(pr) addLog("PromptShown", pr, (" Action='%s'"):format(pr.ActionText)) end)
+        conns[#conns + 1] = PPS.PromptTriggered:Connect(function(pr) addLog("PromptTriggered", pr, "") end)
+        if LP.Character then task.spawn(connectChar, LP.Character) end
+        conns[#conns + 1] = LP.CharacterAdded:Connect(function(ch) task.spawn(connectChar, ch) end)
+    end)
+    s.CreateButton({ Title = "Copy log interaksi" }, function()
+        notify("Spy Lobby", copy(table.concat(logs, "\n")) and (#logs .. " baris disalin") or "Clipboard tidak didukung", 3)
+    end)
+end
+
 ---------------------------------------------------------------- LOOP FITUR
 local function loopFlag(flag, gate, fn, delayMul)
     task.spawn(function()
@@ -1477,6 +1967,7 @@ loopFlag("AutoUpgrade", inGame, function()
     if not Flags.UpgradePlace then upgradeAll(Flags.FocusFarm) end
 end)
 loopFlag("UpgradePlace", inGame, placeAndUpgrade)
+loopFlag("AutoPlay", inGame, autoPlayStep, 2)
 
 task.spawn(function() -- pengawas match + pemutar macro
     local lastKey = contextKey()
