@@ -496,7 +496,7 @@ local function gcall(prefix, ...)
 end
 
 local Run = { ids = {} }
-local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart = os.clock(), matchTick = 0, autoPlaced = 0, autoPos = {} }
+local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart = os.clock(), matchTick = 0, autoPlaced = 0, autoPos = {}, autoBad = {} }
 
 -- membaca wave dari teks GUI (mis. "Wave 5/30")
 local WaveLabel
@@ -563,6 +563,7 @@ end
 local function onNewMatch()
     Track.ids, Track.pending, Track.placed = {}, nil, {}
     Track.autoPlaced, Track.autoPos, Track.autoTry, Track.path, Track.enemyCont = 0, {}, 0, nil, nil
+    Track.autoBad = {}
     Track.matchStart = os.clock()
     Run.ids, Run.awaiting = {}, nil
 end
@@ -754,6 +755,12 @@ local function onRemote(remote, method, packed, clock)
     local now = clock or os.clock()
     if rn:sub(1, 9) == "PlaceUnit" then
         local st
+        local parg = packed[2]
+        if type(parg) == "table" and typeof(parg.Position) == "Vector3" then -- posisi unit yang kamu taruh sendiri
+            Track.userPlaced = Track.userPlaced or {}
+            table.insert(Track.userPlaced, parg.Position)
+            if #Track.userPlaced > 30 then table.remove(Track.userPlaced, 1) end
+        end
         if Spy.Recording then
             local args = {}
             for i = 1, packed.n do args[i] = ser(packed[i]) end
@@ -1468,37 +1475,95 @@ local function getPath()
     return pts
 end
 
-local function placeCandidates(pts, frac)
+local function distToPath(pts, pos)
+    local best = math.huge
+    for i = 1, #pts - 1 do
+        local a, b = pts[i], pts[i + 1]
+        local dx, dz = b.X - a.X, b.Z - a.Z
+        local len2 = dx * dx + dz * dz
+        local t = len2 > 0 and math.clamp(((pos.X - a.X) * dx + (pos.Z - a.Z) * dz) / len2, 0, 1) or 0
+        local px, pz = a.X + dx * t, a.Z + dz * t
+        local d = math.sqrt((pos.X - px) ^ 2 + (pos.Z - pz) ^ 2)
+        if d < best then best = d end
+    end
+    return best
+end
+
+-- jarak samping unit dari jalur: ikuti kebiasaanmu menaruh unit (median), default 5 studs
+local function preferredLateral(pts)
+    local up = Track.userPlaced
+    if up and #up >= 2 and #up ~= Track.latCount then
+        Track.latCount = #up
+        local ds = {}
+        for _, pp in ipairs(up) do
+            local d = distToPath(pts, pp)
+            if d < 25 then ds[#ds + 1] = d end
+        end
+        if #ds >= 2 then
+            table.sort(ds)
+            Config.PlaceLat = r3(math.clamp(ds[math.ceil(#ds / 2)], 2.5, 14))
+            saveConfig()
+        end
+    end
+    return Config.PlaceLat or 5
+end
+
+-- calon posisi, terurut dari yang paling rapi: dekat jalur, selang-seling kiri/kanan, maju bertahap
+local function placeCandidates(pts, frac, n)
     local seg, total = pathInfo(pts)
     if total <= 0 then return {} end
     local base = frac * total
+    local lat0 = preferredLateral(pts)
+    local k = math.floor(n / 2)
+    local alongPref = (k == 0) and 0 or (((k % 2 == 1) and 1 or -1) * math.ceil(k / 2) * 5)
+    local sidePref = (n % 2 == 0) and 1 or -1
     local list = {}
-    for _, along in ipairs({ 0, 6, -6, 12, -12 }) do
-        local pp, dir = pointAt(pts, seg, total, base + along)
-        local right = Vector3.new(-dir.Z, 0, dir.X)
-        for _, lat in ipairs({ 8, 12, 16 }) do
-            for _, side in ipairs({ 1, -1 }) do
-                list[#list + 1] = pp + right * (lat * side)
+    for _, along in ipairs({ -15, -10, -5, 0, 5, 10, 15 }) do
+        local dist = base + alongPref + along
+        if dist >= 0 and dist <= total then
+            local pp, dir = pointAt(pts, seg, total, dist)
+            local right = Vector3.new(-dir.Z, 0, dir.X)
+            for _, dl in ipairs({ -2, -1, 0, 1, 2 }) do
+                local lat = lat0 + dl * 1.2
+                if lat >= 2.5 then
+                    for _, side in ipairs({ 1, -1 }) do
+                        local pos = pp + right * (lat * side)
+                        if distToPath(pts, pos) >= math.max(2.5, lat * 0.7) then
+                            list[#list + 1] = { pos = pos, cost = math.abs(dl) * 2 + math.abs(along) * 0.4 + (side ~= sidePref and 3 or 0) }
+                        end
+                    end
+                end
             end
         end
     end
+    table.sort(list, function(a, b)
+        if a.cost ~= b.cost then return a.cost < b.cost end
+        return (a.pos.X + a.pos.Z) < (b.pos.X + b.pos.Z)
+    end)
     return list
 end
 
 local function groundAt(pos)
     local params = RaycastParams.new()
     params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = { LP.Character }
-    local r = workspace:Raycast(pos + Vector3.new(0, 60, 0), Vector3.new(0, -200, 0), params)
-    return r and r.Position or pos
+    local ex = {}
+    if LP.Character then ex[#ex + 1] = LP.Character end
+    local dbg = workspace:FindFirstChild("LevianDebug")
+    if dbg then ex[#ex + 1] = dbg end
+    params.FilterDescendantsInstances = ex
+    local r = workspace:Raycast(pos + Vector3.new(0, 30, 0), Vector3.new(0, -80, 0), params)
+    if r and math.abs(r.Position.Y - pos.Y) <= 8 then return Vector3.new(pos.X, r.Position.Y, pos.Z) end
+    return pos
 end
 
 local function tooClose(pos)
     for _, q in ipairs(Track.autoPos) do
-        if Vector3.new(q.X - pos.X, 0, q.Z - pos.Z).Magnitude < 5 then return true end
+        if Vector3.new(q.X - pos.X, 0, q.Z - pos.Z).Magnitude < 4 then return true end
     end
     return false
 end
+
+local function badKey(pos) return math.floor(pos.X / 2) .. "," .. math.floor(pos.Z / 2) end
 
 -- taruh satu unit; sukses kalau game mengirim ID unit baru (SetViewingUnit) atau remote mengembalikan hasil
 local function placeAt(unitName, pos)
@@ -1554,22 +1619,25 @@ local function autoPlayStep()
         end
         return
     end
-    local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1))
+    local n = Track.autoPlaced or 0
+    local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1), n)
     if #list == 0 then return end
-    local name = names[((Track.autoPlaced or 0) % #names) + 1]
-    local start, tried = Track.autoTry or 0, 0
-    for k = 0, #list - 1 do
+    local name = names[(n % #names) + 1]
+    local tried = 0
+    for _, c in ipairs(list) do
         if not Flags.AutoPlay then return end
-        local pos = groundAt(list[(start + k) % #list + 1])
-        if not tooClose(pos) then
+        local pos = groundAt(c.pos)
+        local bk = badKey(pos)
+        local bad = Track.autoBad[bk]
+        if (not tooClose(pos)) and not (bad and os.clock() - bad < 40) then
             tried = tried + 1
-            Track.autoTry = start + k + 1
             if placeAt(name, pos) then
-                Track.autoPlaced = (Track.autoPlaced or 0) + 1
+                Track.autoPlaced = n + 1
                 table.insert(Track.autoPos, pos)
                 return
             end
-            if tried >= 4 then return end
+            Track.autoBad[bk] = os.clock() -- posisi gagal dilewati 40 detik (bisa karena uang, jadi dicoba lagi nanti)
+            if tried >= 3 then return end
             task.wait(0.3)
         end
     end
@@ -1854,6 +1922,30 @@ do
         local _, total = pathInfo(pts)
         local a, b = pts[1], pts[#pts]
         notify("Jalur", ("%d titik | %d studs | spawn (%d,%d,%d) > base (%d,%d,%d)"):format(#pts, total, a.X, a.Y, a.Z, b.X, b.Y, b.Z), 8)
+    end)
+    s.CreateButton({ Title = "Tampilkan jalur & calon posisi (15 dtk)" }, function()
+        local pts = getPath()
+        if not pts then notify("Jalur", "Belum ketemu", 4) return end
+        local old = workspace:FindFirstChild("LevianDebug")
+        if old then old:Destroy() end
+        local f = Instance.new("Folder")
+        f.Name = "LevianDebug"
+        f.Parent = workspace
+        local function mark(pos, color)
+            local m = Instance.new("Part")
+            m.Anchored, m.CanCollide, m.CanQuery, m.CanTouch = true, false, false, false
+            m.Shape = Enum.PartType.Ball
+            m.Material = Enum.Material.Neon
+            m.Size = Vector3.new(1.2, 1.2, 1.2)
+            m.Color = color
+            m.Position = pos + Vector3.new(0, 1, 0)
+            m.Parent = f
+        end
+        for _, pp in ipairs(pts) do mark(pp, Color3.fromRGB(0, 255, 0)) end
+        local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1), Track.autoPlaced or 0)
+        for i = 1, math.min(#list, 6) do mark(groundAt(list[i].pos), Color3.fromRGB(255, 60, 60)) end
+        task.delay(15, function() if f.Parent then f:Destroy() end end)
+        notify("Jalur", "Hijau = titik jalur, merah = calon posisi unit", 6)
     end)
     s.CreateButton({ Title = "Tandai titik jalur (urut spawn ke base)" }, function()
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
