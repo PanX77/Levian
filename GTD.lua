@@ -11,6 +11,7 @@
 local UI_URL       = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
 local DISCORD_LINK = "https://discord.gg/Mc2YpMT2cF"
 local LOBBY_ID     = 108533757090220
+local GAME_ID      = 123516946198836
 local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/GTD.lua"
 
 ---------------------------------------------------------------- SERVICES
@@ -94,8 +95,14 @@ local function httpRequest(opts)
     if f then return f(opts) end
 end
 
-local function inLobby() return (not Config.LobbyPlaceId) or Config.LobbyPlaceId == game.PlaceId end
-local function inGame() return (not Config.LobbyPlaceId) or Config.LobbyPlaceId ~= game.PlaceId end
+local function inLobby()
+    if game.PlaceId == GAME_ID then return false end
+    return (not Config.LobbyPlaceId) or Config.LobbyPlaceId == game.PlaceId
+end
+local function inGame()
+    if game.PlaceId == GAME_ID then return true end
+    return (not Config.LobbyPlaceId) or Config.LobbyPlaceId ~= game.PlaceId
+end
 
 local function pathOf(inst)
     local t, cur = {}, inst
@@ -543,7 +550,7 @@ local function applyAutoSkip()
 end
 
 ---------------------------------------------------------------- PAD LOBBY
-local Pads = { list = {}, groups = {}, order = {} }
+local Pads = { list = {}, groups = {}, order = {}, tele = {} }
 local MODE_NAMES = {
     { "winter", "New Santa Showdown (Event)" }, { "santa", "New Santa Showdown (Event)" },
     { "corn", "Corn Maze" }, { "survival", "Survival Mode" }, { "morph", "Morph Mode" },
@@ -572,7 +579,7 @@ end
 
 -- cari lantai area pembuatan match (part bernama *LobbyVFX), dikelompokkan per mode
 local function scanPads()
-    local list, n = {}, 0
+    local list, n, tele = {}, 0, {}
     for _, d in ipairs(workspace:GetDescendants()) do
         n = n + 1
         if n % 3000 == 0 then task.wait() end
@@ -580,8 +587,17 @@ local function scanPads()
             local model = d.Parent
             local container = model and model.Parent
             if model and container then
-                local full = container:GetFullName()
-                list[#list + 1] = { part = d, model = model, pos = d.Position, mode = modeName(full:lower(), container.Name), cap = parseCap(model) }
+                local fl = container:GetFullName():lower()
+                local mode = modeName(fl, nil)
+                local kind
+                if not mode then
+                    local cn = container.Name:lower()
+                    if fl:find("trad", 1, true) or cn == "map" then kind = "Trading Arena"
+                    elseif fl:find("afk", 1, true) or cn == "model" then kind = "AFK" end
+                    mode = container.Name
+                end
+                local entry = { part = d, model = model, pos = d.Position, mode = mode, cap = parseCap(model) }
+                if kind then tele[kind] = tele[kind] or entry else list[#list + 1] = entry end
             end
         end
     end
@@ -609,7 +625,7 @@ local function scanPads()
         if b == "Play (Classic)" then return false end
         return a < b
     end)
-    Pads.list, Pads.groups, Pads.order = list, groups, order
+    Pads.list, Pads.groups, Pads.order, Pads.tele = list, groups, order, tele
     return list
 end
 
@@ -706,7 +722,7 @@ local function onRemote(remote, method, packed, clock)
     -- pelacak unit (khusus game ini): PlaceUnit -> SetViewingUnit(ctx, id) -> UpgradeUnit(id)
     local rn = remote.Name
     local now = clock or os.clock()
-    local sfx = rn:match("^LobbySetMap_(%d+)") or rn:match("^StartLobby_(%d+)")
+    local sfx = rn:match("^LobbySetMap_(%d+)") or rn:match("^StartLobby_(%d+)") or rn:match("^LobbySetPvpFormat_(%d+)")
     if sfx then
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         if hrp then
@@ -1020,6 +1036,22 @@ local function padPicked(pd)
 end
 
 -- cari suffix remote milik pad ini: satu-satunya remote, atau coba satu per satu dan cek papan pad
+local function diffArg()
+    local d = Config.Difficulty
+    if d == nil or d == "" then return "dif_easy" end
+    if d == "none" then return nil end
+    return d
+end
+
+local function modArg()
+    local m = Config.Modifier
+    if m == nil or m == "" then return nil end
+    return m
+end
+
+-- dugaan awal remote tiap area (dari urutan join di log); dipakai hanya sebagai percobaan pertama
+local DEFAULT_SUFFIX = { ["Play (Classic)"] = { "39", "33", "26", "28" } }
+
 local function probeSuffix(pd)
     local list = lobbySuffixes()
     for _ = 1, 3 do
@@ -1028,8 +1060,17 @@ local function probeSuffix(pd)
         list = lobbySuffixes()
     end
     if #list == 1 then return list[1] end
+    local order, used = {}, {}
+    local pref = DEFAULT_SUFFIX[pd.mode] and DEFAULT_SUFFIX[pd.mode][pd.idx]
+    if pref then
+        order[1] = pref
+        used[pref] = true
+    end
     for _, n in ipairs(list) do
-        local ok, ret = gcall("LobbySetMap_" .. n .. "$", Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
+        if not used[n] then order[#order + 1] = n end
+    end
+    for _, n in ipairs(order) do
+        local ok, ret = gcall("LobbySetMap_" .. n .. "$", Config.MapId or "map_farm", diffArg(), Flags.JoinGlobal == true, modArg())
         if ok and ret ~= false then
             task.wait(0.7)
             if padPicked(pd) then return n end
@@ -1038,11 +1079,17 @@ local function probeSuffix(pd)
     return nil
 end
 
-local function joinMap(suffix)
+local function joinMap(suffix, pvp)
     local sfx = suffix and ("_" .. suffix .. "$") or ""
-    local ok, err = gcall("LobbySetMap" .. (sfx ~= "" and sfx or ""), Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
+    if pvp then
+        local ok, err = gcall("LobbySetPvpFormat" .. sfx, Config.PvpFormat or "1v1")
+        if not ok then return false, err end
+        task.wait(0.8)
+        return gcall("StartLobby" .. sfx)
+    end
+    local ok, err = gcall("LobbySetMap" .. sfx, Config.MapId or "map_farm", diffArg(), Flags.JoinGlobal == true, modArg())
     if not ok then return false, err end
-    task.wait(0.4)
+    task.wait(0.8)
     return gcall("StartLobby" .. sfx)
 end
 
@@ -1050,10 +1097,11 @@ local function joinNow()
     local pd = selectedPad()
     local sx = Config.JoinSuffix
     if sx == "" then sx = nil end
+    local pvp = pd and pd.mode == "PVP"
     if pd then
         goPad(pd)
         sx = sx or Config.PadSuffix[pd.key]
-        if not sx then
+        if not sx and not pvp then
             sx = probeSuffix(pd)
             if sx then
                 Config.PadSuffix[pd.key] = sx
@@ -1064,7 +1112,7 @@ local function joinNow()
     else
         goJoinArea()
     end
-    return joinMap(sx)
+    return joinMap(sx, pvp)
 end
 
 local function summonNow(event)
@@ -1611,9 +1659,19 @@ do
     local p = Main.CreatePage({ Page_Title = "Joiner" })
     local s = p.CreateSection({ Title = "Joiner" })
     local ddMode, ddPad
+    local CLASSIC = { "Area 1 - Solo", "Area 2 - Duo", "Area 3 - Trio", "Area 4 - Squad" }
+    local MAPS = { "map_farm", "map_toxic", "map_graveyard", "map_back_garden", "map_space", "map_dojo", "map_christmas",
+        "map_volcano", "map_fantasy", "map_underwater", "map_island", "map_santa_workshop", "map_halloween_event26",
+        "map_halloween_event", "map_dungeon_farm", "map_dungeon_jungle", "map_dungeon_tropical", "map_dungeon_toxic",
+        "map_dungeon_graveyard", "map_dungeon_back_garden", "map_dungeon_space", "map_dungeon_dojo", "map_dungeon_halloween_event26" }
+    local DIFFS = { "dif_easy", "dif_normal", "dif_halloween", "none" }
+
     local function padLabels(mode)
         local out = {}
-        for i, pd in ipairs(Pads.groups[mode or ""] or {}) do out[#out + 1] = ("%d (kapasitas %d)"):format(i, pd.cap) end
+        for i, pd in ipairs(Pads.groups[mode or ""] or {}) do
+            local nm = (mode == "Play (Classic)" and CLASSIC[i]) or ("Area " .. i)
+            out[#out + 1] = ("%d. %s (kapasitas %d)"):format(i, nm, pd.cap)
+        end
         return out
     end
     local function applySelection()
@@ -1630,7 +1688,15 @@ do
         if silent then return end
         local parts = {}
         for _, m in ipairs(Pads.order) do parts[#parts + 1] = m .. " " .. #Pads.groups[m] end
-        notify("Scan lobby", #Pads.list > 0 and table.concat(parts, ", ") or "Tidak ada area lobby (harus di lobby)", 8)
+        for k in pairs(Pads.tele) do parts[#parts + 1] = "[teleport] " .. k end
+        notify("Scan lobby", #parts > 0 and table.concat(parts, ", ") or "Tidak ada area lobby (harus di lobby)", 8)
+    end
+    local function teleTo(kind)
+        if #Pads.list == 0 and not next(Pads.tele) then scanPads() end
+        local pd = Pads.tele[kind]
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if pd and hrp then hrp.CFrame = CFrame.new(pd.pos + Vector3.new(0, 4, 0))
+        else notify("Teleport", kind .. " tidak ditemukan (scan di lobby)", 4) end
     end
 
     ddMode = s.CreateDropdown({ Title = "Mode", List = {}, Default = Config.JoinMode }, function(v)
@@ -1644,17 +1710,31 @@ do
         saveConfig()
     end)
     s.CreateButton({ Title = "Scan area lobby" }, function() task.spawn(doScan, false) end)
-    s.CreateBox({ Title = "Map ID", Placeholder = "map_farm", Default = Config.MapId or "map_farm" }, function(t)
+
+    s.CreateDropdown({ Title = "Map", List = MAPS, Default = Config.MapId or "map_farm" }, function(v)
+        Config.MapId = v
+        saveConfig()
+    end)
+    s.CreateBox({ Title = "Map ID kustom (opsional)", Placeholder = "map_xxx" }, function(t)
         if trim(t) ~= "" then Config.MapId = trim(t) saveConfig() end
     end)
-    s.CreateBox({ Title = "Difficulty", Placeholder = "dif_easy", Default = Config.Difficulty or "dif_easy" }, function(t)
-        if trim(t) ~= "" then Config.Difficulty = trim(t) saveConfig() end
+    s.CreateDropdown({ Title = "Difficulty (none = tanpa difficulty)", List = DIFFS, Default = Config.Difficulty or "dif_easy" }, function(v)
+        Config.Difficulty = v
+        saveConfig()
     end)
-    s.CreateBox({ Title = "Suffix remote lobby (kosong = otomatis)", Placeholder = "mis. 35", Default = Config.JoinSuffix or "" }, function(t)
+    s.CreateBox({ Title = "Modifier (opsional, mis. elf)", Placeholder = "kosong = tanpa", Default = Config.Modifier or "" }, function(t)
+        Config.Modifier = trim(t)
+        saveConfig()
+    end)
+    tg(s, "JoinGlobal", "Global (gabung lobby pemain lain)", "Mati = lokal. Tidak berpengaruh kalau main solo")
+    s.CreateBox({ Title = "Format PVP (1v1 / 2v2)", Placeholder = "1v1", Default = Config.PvpFormat or "1v1" }, function(t)
+        if trim(t) ~= "" then Config.PvpFormat = trim(t) saveConfig() end
+    end)
+    s.CreateBox({ Title = "Suffix remote lobby (kosong = otomatis)", Placeholder = "mis. 39", Default = Config.JoinSuffix or "" }, function(t)
         Config.JoinSuffix = trim(t)
         saveConfig()
     end)
-    tg(s, "AutoJoin", "Auto Join Map", "Otomatis: masuk ke pad (default Play pad 1), set map, start lobby")
+    tg(s, "AutoJoin", "Auto Join Map", "Otomatis: masuk pad (default Play Area 1 Solo), set map, start lobby")
     s.CreateButton({ Title = "Join Sekarang" }, function()
         task.spawn(function()
             local ok, why = joinNow()
@@ -1662,6 +1742,8 @@ do
             notify("Join", ok and "Join dikirim" or ("Gagal: " .. tostring(why)), 5)
         end)
     end)
+    s.CreateButton({ Title = "Teleport ke Trading Arena" }, function() teleTo("Trading Arena") end)
+    s.CreateButton({ Title = "Teleport ke AFK" }, function() teleTo("AFK") end)
     s.CreateButton({ Title = "Copy info pad lobby" }, function()
         if #Pads.list == 0 then scanPads() end
         notify("Joiner", copy(padReport()) and "Info pad disalin" or "Clipboard tidak didukung", 3)
