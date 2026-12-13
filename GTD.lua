@@ -58,6 +58,7 @@ if type(Config.Learned) ~= "table" then Config.Learned = {} end
 if type(Config.Buttons) ~= "table" then Config.Buttons = {} end
 Config.LobbyPlaceId = LOBBY_ID
 Config.ClickMode = Config.ClickMode or "Auto"
+if type(Config.PadSuffix) ~= "table" then Config.PadSuffix = {} end
 if Config.ScriptUrl == nil or Config.ScriptUrl == "" then Config.ScriptUrl = SCRIPT_URL end
 local Flags = Config.Flags
 
@@ -245,7 +246,7 @@ end
 
 ---------------------------------------------------------------- REMOTE / AKSI
 local ActionKeys = { "ClaimReward", "Summon", "Join", "Next", "Replay", "ReturnLobby", "SkipWave",
-    "Start", "Restart", "AutoPlay", "Cutscene", "Place", "Upgrade", "Sell" }
+    "SummonEvent", "Start", "Restart", "AutoPlay", "Cutscene", "Place", "Upgrade", "Sell" }
 
 local Words = {
     ClaimReward = { "claim" }, Summon = { "summon" }, Join = { "join", "enter" },
@@ -253,7 +254,7 @@ local Words = {
     ReturnLobby = { "return to lobby", "back to lobby", "lobby", "return" },
     SkipWave = { "skip" }, Start = { "start", "ready" }, Restart = { "restart" },
     AutoPlay = { "auto play", "autoplay" }, Upgrade = { "upgrade" }, Sell = { "sell" },
-    Cutscene = { "skip cutscene", "skip scene", "skip intro" },
+    Cutscene = { "skip cutscene", "skip scene", "skip intro" }, SummonEvent = { "summon" },
 }
 
 local function getRemote(key)
@@ -453,20 +454,22 @@ end
 ---------------------------------------------------------------- HELPER GAME
 local RS = game:GetService("ReplicatedStorage")
 local RemoteCache, RemoteNeg = {}, {}
-local function findRemote(prefix)
-    local c = RemoteCache[prefix]
+local function findRemote(key)
+    local prefix, exact = key, false
+    if key:sub(-1) == "$" then prefix, exact = key:sub(1, -2), true end
+    local c = RemoteCache[key]
     if c and c.Parent then return c end
-    local neg = RemoteNeg[prefix]
+    local neg = RemoteNeg[key]
     if neg and os.clock() - neg < 5 then return nil end
     local best
     for _, d in ipairs(RS:GetDescendants()) do
         if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
             if d.Name == prefix then best = d break end
-            if not best and d.Name:sub(1, #prefix) == prefix then best = d end
+            if not exact and not best and d.Name:sub(1, #prefix) == prefix then best = d end
         end
     end
-    RemoteCache[prefix] = best
-    if not best then RemoteNeg[prefix] = os.clock() end
+    RemoteCache[key] = best
+    if not best then RemoteNeg[key] = os.clock() end
     return best
 end
 
@@ -539,6 +542,111 @@ local function applyAutoSkip()
     if inGame() and (Flags.AutoNext or Flags.AutoSkip) then gcall("SetAutoSkip", true) end
 end
 
+---------------------------------------------------------------- PAD LOBBY
+local Pads = { list = {}, groups = {}, order = {} }
+local MODE_NAMES = {
+    { "winter", "New Santa Showdown (Event)" }, { "santa", "New Santa Showdown (Event)" },
+    { "corn", "Corn Maze" }, { "survival", "Survival Mode" }, { "morph", "Morph Mode" },
+    { "cave", "Cave Clash" }, { "modifier", "Modifiers" }, { "sandbox", "Sandbox Mode" },
+    { "endless", "Endless Mode" }, { "pvp", "PVP" }, { "garden", "Play (Classic)" }, { "farm", "Play (Classic)" },
+}
+local function modeName(pathLower, fallback)
+    for _, m in ipairs(MODE_NAMES) do
+        if pathLower:find(m[1], 1, true) then return m[2] end
+    end
+    return fallback
+end
+
+local function parseCap(model)
+    local cnt = 0
+    for _, d in ipairs(model:GetDescendants()) do
+        cnt = cnt + 1
+        if cnt > 300 then break end
+        if d:IsA("TextLabel") then
+            local _, b = d.Text:match("(%d+)%s*/%s*(%d+)")
+            if b then return tonumber(b) end
+        end
+    end
+    return 0
+end
+
+-- cari lantai area pembuatan match (part bernama *LobbyVFX), dikelompokkan per mode
+local function scanPads()
+    local list, n = {}, 0
+    for _, d in ipairs(workspace:GetDescendants()) do
+        n = n + 1
+        if n % 3000 == 0 then task.wait() end
+        if d:IsA("BasePart") and d.Name:lower():find("lobbyvfx", 1, true) then
+            local model = d.Parent
+            local container = model and model.Parent
+            if model and container then
+                local full = container:GetFullName()
+                list[#list + 1] = { part = d, model = model, pos = d.Position, mode = modeName(full:lower(), container.Name), cap = parseCap(model) }
+            end
+        end
+    end
+    local groups, order = {}, {}
+    for _, pd in ipairs(list) do
+        if not groups[pd.mode] then
+            groups[pd.mode] = {}
+            order[#order + 1] = pd.mode
+        end
+        table.insert(groups[pd.mode], pd)
+    end
+    for _, g in pairs(groups) do
+        table.sort(g, function(a, b)
+            if a.cap ~= b.cap then return a.cap < b.cap end
+            if math.abs(a.pos.X - b.pos.X) > 1 then return a.pos.X < b.pos.X end
+            return a.pos.Z < b.pos.Z
+        end)
+        for i, pd in ipairs(g) do
+            pd.idx = i
+            pd.key = pd.mode .. "#" .. i
+        end
+    end
+    table.sort(order, function(a, b)
+        if a == "Play (Classic)" then return b ~= "Play (Classic)" end
+        if b == "Play (Classic)" then return false end
+        return a < b
+    end)
+    Pads.list, Pads.groups, Pads.order = list, groups, order
+    return list
+end
+
+local function nearestPad(pos, maxd)
+    local best, bd = nil, maxd or 14
+    for _, pd in ipairs(Pads.list) do
+        local d = (pd.pos - pos).Magnitude
+        if d < bd then best, bd = pd, d end
+    end
+    return best
+end
+
+local function padReport()
+    local lines = {}
+    for _, mode in ipairs(Pads.order) do
+        for _, pd in ipairs(Pads.groups[mode]) do
+            local info = {}
+            for k, v in pairs(pd.model:GetAttributes()) do info[#info + 1] = k .. "=" .. tostring(v) end
+            for _, c in ipairs(pd.model:GetChildren()) do
+                if c:IsA("ValueBase") then info[#info + 1] = c.Name .. "=" .. tostring(c.Value)
+                else info[#info + 1] = c.Name .. ":" .. c.ClassName end
+                if #info >= 14 then break end
+            end
+            lines[#lines + 1] = ("%s | pad %d | kapasitas %d | pos (%.1f, %.1f, %.1f) | suffix: %s\n   %s\n   %s"):format(
+                mode, pd.idx, pd.cap, pd.pos.X, pd.pos.Y, pd.pos.Z, tostring(Config.PadSuffix[pd.key] or "-"),
+                pd.model:GetFullName(), table.concat(info, ", "))
+        end
+    end
+    local names = {}
+    for _, d in ipairs(RS:GetDescendants()) do
+        if (d:IsA("RemoteFunction") or d:IsA("RemoteEvent")) and d.Name:find("Lobby", 1, true) then names[#names + 1] = d.Name end
+    end
+    table.sort(names)
+    lines[#lines + 1] = "Remote lobby: " .. table.concat(names, ", ")
+    return table.concat(lines, "\n")
+end
+
 ---------------------------------------------------------------- SPY
 local Spy = { Log = {}, Count = 0, Enabled = true, Learning = nil, Recording = false, Last = "-", Selected = "ClaimReward" }
 local Rec = { Steps = {}, Start = 0 }
@@ -598,6 +706,19 @@ local function onRemote(remote, method, packed, clock)
     -- pelacak unit (khusus game ini): PlaceUnit -> SetViewingUnit(ctx, id) -> UpgradeUnit(id)
     local rn = remote.Name
     local now = clock or os.clock()
+    local sfx = rn:match("^LobbySetMap_(%d+)") or rn:match("^StartLobby_(%d+)")
+    if sfx then
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            if #Pads.list == 0 then scanPads() end
+            local pd = nearestPad(hrp.Position, 14)
+            if pd and Config.PadSuffix[pd.key] ~= sfx then
+                Config.PadSuffix[pd.key] = sfx
+                saveConfig()
+                notify("Pad lobby", pd.key .. " memakai remote _" .. sfx, 5)
+            end
+        end
+    end
     if rn:sub(1, 9) == "PlaceUnit" then
         local st
         if Spy.Recording then
@@ -806,34 +927,92 @@ local function triggerInst(inst, kind)
     return false
 end
 
-local function goJoinArea()
-    local pos = Config.JoinPos
-    if type(pos) ~= "table" then return end
+local function goArea(pos, jt, key)
+    if type(pos) ~= "table" then return false end
     local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    if not hrp then return end
+    if not hrp then return false end
     local target = Vector3.new(pos[1], pos[2], pos[3])
     if (hrp.Position - target).Magnitude > 6 then
         hrp.CFrame = CFrame.new(target)
         task.wait(1.5)
     end
-    local jt = Config.JoinTarget
-    if type(jt) == "table" and os.clock() - (Track.lastTrigger or 0) > 10 then
-        Track.lastTrigger = os.clock()
-        triggerInst(resolvePath(jt.path), jt.kind)
-        task.wait(1)
+    if type(jt) == "table" then
+        Track.trig = Track.trig or {}
+        if os.clock() - (Track.trig[key] or 0) > 10 then
+            Track.trig[key] = os.clock()
+            triggerInst(resolvePath(jt.path), jt.kind)
+            task.wait(1)
+        end
     end
+    return true
 end
 
-local function joinMap()
-    local ok, err = gcall("LobbySetMap", Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
+local function goJoinArea() return goArea(Config.JoinPos, Config.JoinTarget, "join") end
+
+local function selectedPad()
+    if #Pads.list == 0 then scanPads() end
+    local g = Pads.groups[Config.JoinMode or ""]
+    local pd = g and g[Config.JoinPad or 1]
+    if pd and not pd.part.Parent then
+        scanPads()
+        g = Pads.groups[Config.JoinMode or ""]
+        pd = g and g[Config.JoinPad or 1]
+    end
+    return pd
+end
+
+-- masuk ke lantai pad lobby supaya server mengenali kita ada di area itu
+local function goPad(pd)
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    local target = pd.pos + Vector3.new(0, 4, 0)
+    if (hrp.Position - target).Magnitude > 6 then
+        hrp.CFrame = CFrame.new(target)
+        task.wait(1.5)
+        if firetouchinterest then
+            local c = 0
+            for _, d in ipairs(pd.model:GetDescendants()) do
+                if d:IsA("BasePart") and d:FindFirstChild("TouchInterest") then
+                    pcall(function()
+                        firetouchinterest(hrp, d, 0)
+                        task.wait(0.05)
+                        firetouchinterest(hrp, d, 1)
+                    end)
+                    c = c + 1
+                    if c >= 8 then break end
+                end
+            end
+        end
+        task.wait(0.5)
+    end
+    return true
+end
+
+local function joinMap(suffix)
+    local sfx = suffix and ("_" .. suffix .. "$") or ""
+    local ok, err = gcall("LobbySetMap" .. (sfx ~= "" and sfx or ""), Config.MapId or "map_farm", Config.Difficulty or "dif_easy", false, false, false)
     if not ok then return false, err end
     task.wait(0.4)
-    return gcall("StartLobby")
+    return gcall("StartLobby" .. sfx)
 end
 
 local function joinNow()
-    goJoinArea()
-    return joinMap()
+    local pd = selectedPad()
+    local sx = Config.JoinSuffix
+    if sx == "" then sx = nil end
+    if pd then
+        goPad(pd)
+        sx = sx or Config.PadSuffix[pd.key]
+    else
+        goJoinArea()
+    end
+    return joinMap(sx)
+end
+
+local function summonNow(event)
+    local key = event and "SummonEvent" or "Summon"
+    goArea(event and Config.SummonEventPos or Config.SummonPos, event and Config.SummonEventTarget or Config.SummonTarget, key)
+    return act(key)
 end
 
 local function isFail(ret)
@@ -1338,38 +1517,107 @@ end
 do
     local p = Main.CreatePage({ Page_Title = "Lobby" })
     local s = p.CreateSection({ Title = "Lobby" })
+    local function savePos(key, label)
+        return function()
+            local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then notify("Lobby", "Karakter belum siap", 3) return end
+            Config[key] = { r3(hrp.Position.X), r3(hrp.Position.Y), r3(hrp.Position.Z) }
+            saveConfig()
+            notify("Lobby", "Posisi area " .. label .. " tersimpan", 3)
+        end
+    end
     s.CreateButton({ Title = "Claim Reward" }, function()
         if not act("ClaimReward") then notify("Claim Reward", "Belum ada remote/tombol. Learn di tab Spy.", 4) end
     end)
     tg(s, "AutoClaim", "Auto Claim Reward", "Claim berulang sesuai jeda (di lobby)")
     s.CreateButton({ Title = "Summon Units" }, function()
-        if not act("Summon") then notify("Summon", "Belum ada remote/tombol. Learn di tab Spy.", 4) end
+        task.spawn(function()
+            local ok, rep = summonNow(false)
+            notify("Summon", ok and ("OK: " .. tostring(rep)) or ("Gagal: " .. tostring(rep)), 5)
+        end)
     end)
-    tg(s, "AutoSummon", "Auto Summon Units", "Summon berulang sesuai jeda (di lobby)")
+    tg(s, "AutoSummon", "Auto Summon Units", "Ke area summon lalu summon berulang (di lobby)")
+    s.CreateButton({ Title = "Summon Event" }, function()
+        task.spawn(function()
+            local ok, rep = summonNow(true)
+            notify("Summon Event", ok and ("OK: " .. tostring(rep)) or ("Gagal: " .. tostring(rep)), 5)
+        end)
+    end)
+    tg(s, "AutoSummonEvent", "Auto Summon Event", "Ke area summon event lalu summon berulang (di lobby)")
+    s.CreateButton({ Title = "Simpan posisi area Summon (berdiri di area)" }, savePos("SummonPos", "Summon"))
+    s.CreateButton({ Title = "Simpan posisi area Summon Event (berdiri di area)" }, savePos("SummonEventPos", "Summon Event"))
 end
 
 -- 3. Joiner
 do
     local p = Main.CreatePage({ Page_Title = "Joiner" })
     local s = p.CreateSection({ Title = "Joiner" })
+    local ddMode, ddPad
+    local function padLabels(mode)
+        local out = {}
+        for i, pd in ipairs(Pads.groups[mode or ""] or {}) do out[#out + 1] = ("%d (kapasitas %d)"):format(i, pd.cap) end
+        return out
+    end
+    local function applySelection()
+        ddMode.Refresh(Pads.order)
+        if Config.JoinMode and Pads.groups[Config.JoinMode] then
+            ddMode.SetValue(Config.JoinMode)
+            local lbl = padLabels(Config.JoinMode)[Config.JoinPad or 1]
+            if lbl then ddPad.SetValue(lbl) end
+        end
+    end
+    local function doScan(silent)
+        scanPads()
+        applySelection()
+        if silent then return end
+        local parts = {}
+        for _, m in ipairs(Pads.order) do parts[#parts + 1] = m .. " " .. #Pads.groups[m] end
+        notify("Scan lobby", #Pads.list > 0 and table.concat(parts, ", ") or "Tidak ada area lobby (harus di lobby)", 8)
+    end
+
+    ddMode = s.CreateDropdown({ Title = "Mode", List = {}, Default = Config.JoinMode }, function(v)
+        if Config.JoinMode ~= v then Config.JoinPad = 1 end
+        Config.JoinMode = v
+        saveConfig()
+        if ddPad then ddPad.Refresh(padLabels(v)) end
+    end)
+    ddPad = s.CreateDropdown({ Title = "Area pembuatan (pad)", List = {} }, function(v)
+        Config.JoinPad = tonumber(tostring(v):match("^(%d+)")) or 1
+        saveConfig()
+    end)
+    s.CreateButton({ Title = "Scan area lobby" }, function() task.spawn(doScan, false) end)
     s.CreateBox({ Title = "Map ID", Placeholder = "map_farm", Default = Config.MapId or "map_farm" }, function(t)
         if trim(t) ~= "" then Config.MapId = trim(t) saveConfig() end
     end)
     s.CreateBox({ Title = "Difficulty", Placeholder = "dif_easy", Default = Config.Difficulty or "dif_easy" }, function(t)
         if trim(t) ~= "" then Config.Difficulty = trim(t) saveConfig() end
     end)
-    s.CreateButton({ Title = "Simpan posisi area join (berdiri di area map)" }, function()
+    s.CreateBox({ Title = "Suffix remote lobby (kosong = otomatis)", Placeholder = "mis. 35", Default = Config.JoinSuffix or "" }, function(t)
+        Config.JoinSuffix = trim(t)
+        saveConfig()
+    end)
+    tg(s, "AutoJoin", "Auto Join Map", "Masuk ke pad terpilih, set map, lalu start lobby (di lobby)")
+    s.CreateButton({ Title = "Join Sekarang" }, function()
+        task.spawn(function()
+            local ok, why = joinNow()
+            if not ok then ok, why = act("Join") end
+            notify("Join", ok and "Join dikirim" or ("Gagal: " .. tostring(why)), 5)
+        end)
+    end)
+    s.CreateButton({ Title = "Copy info pad lobby" }, function()
+        if #Pads.list == 0 then scanPads() end
+        notify("Joiner", copy(padReport()) and "Info pad disalin" or "Clipboard tidak didukung", 3)
+    end)
+    s.CreateButton({ Title = "Simpan posisi area join manual (cadangan)" }, function()
         local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
         if not hrp then notify("Joiner", "Karakter belum siap", 3) return end
         Config.JoinPos = { r3(hrp.Position.X), r3(hrp.Position.Y), r3(hrp.Position.Z) }
         saveConfig()
-        notify("Joiner", "Posisi area join tersimpan", 3)
+        notify("Joiner", "Posisi area join tersimpan (dipakai kalau pad tidak dipilih)", 3)
     end)
-    tg(s, "AutoJoin", "Auto Join Map", "Teleport ke area join, set map, lalu start lobby (di lobby)")
-    s.CreateButton({ Title = "Join Sekarang" }, function()
-        local ok, why = joinNow()
-        if not ok then ok, why = act("Join") end
-        notify("Join", ok and (Config.JoinPos and "Join dikirim" or "Join dikirim (posisi area belum disimpan)") or ("Gagal: " .. tostring(why)), 5)
+    task.spawn(function()
+        task.wait(2)
+        if inLobby() then doScan(true) end
     end)
 end
 
@@ -1813,7 +2061,7 @@ do
         for _, d in ipairs(workspace:GetDescendants()) do
             n = n + 1
             if n % 3000 == 0 then task.wait() end
-            if d:IsA("ProximityPrompt") then
+            if d:IsA("ProximityPrompt") and not (d:GetFullName():lower():find("snowball", 1, true) or d:GetFullName():lower():find("storyline", 1, true)) then
                 local part = d.Parent
                 if part and not part:IsA("BasePart") then
                     part = part:IsA("Attachment") and part.Parent or part:FindFirstChildWhichIsA("BasePart", true)
@@ -1822,7 +2070,8 @@ do
             elseif d:IsA("ClickDetector") then
                 add("Click", d, d.Parent, "Jarak=" .. tostring(d.MaxActivationDistance))
             elseif d:IsA("TouchTransmitter") then
-                add("Touch", d.Parent, d.Parent, "TouchInterest")
+                local tp = d.Parent
+                if not (tp and tp.Parent and tp.Parent.Name == "Cage") then add("Touch", tp, tp, "TouchInterest") end
             elseif d:IsA("BasePart") then
                 local nm = d.Name:lower()
                 for _, w in ipairs(NAMEWORDS) do
@@ -1837,7 +2086,8 @@ do
         local caps, cnt, final = { Touch = 60, ["Zona?"] = 40 }, {}, {}
         for _, r in ipairs(recs) do
             cnt[r.kind] = (cnt[r.kind] or 0) + 1
-            if not caps[r.kind] or cnt[r.kind] <= caps[r.kind] then final[#final + 1] = r end
+            local keep = r.inst.Name:lower():find("interaction", 1, true)
+            if keep or not caps[r.kind] or cnt[r.kind] <= caps[r.kind] then final[#final + 1] = r end
         end
         recs = final
         local list = {}
@@ -1894,6 +2144,17 @@ do
         saveConfig()
         notify("Joiner", "Area join disimpan (teleport + trigger saat Join)", 4)
     end)
+    local function useAsArea(posKey, targetKey, label)
+        local r = sel()
+        if not r then return end
+        local pp = r.part.Position
+        Config[posKey] = { r3(pp.X), r3(pp.Y + r.part.Size.Y / 2 + 3), r3(pp.Z) }
+        Config[targetKey] = { path = pathOf(r.inst), kind = r.kind }
+        saveConfig()
+        notify("Lobby", "Area " .. label .. " disimpan", 4)
+    end
+    s.CreateButton({ Title = "Pakai sebagai area Summon" }, function() useAsArea("SummonPos", "SummonTarget", "Summon") end)
+    s.CreateButton({ Title = "Pakai sebagai area Summon Event" }, function() useAsArea("SummonEventPos", "SummonEventTarget", "Summon Event") end)
     s.CreateButton({ Title = "Copy semua hasil scan" }, function()
         local lines = {}
         for _, r in ipairs(recs) do lines[#lines + 1] = reportOf(r) end
@@ -1946,7 +2207,8 @@ local function loopFlag(flag, gate, fn, delayMul)
 end
 
 loopFlag("AutoClaim", inLobby, function() act("ClaimReward") end, 5)
-loopFlag("AutoSummon", inLobby, function() act("Summon") end)
+loopFlag("AutoSummon", inLobby, function() summonNow(false) end, 2)
+loopFlag("AutoSummonEvent", inLobby, function() summonNow(true) end, 2)
 loopFlag("AutoJoin", inLobby, function()
     local ok = joinNow()
     if not ok then act("Join") end
