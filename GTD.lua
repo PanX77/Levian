@@ -61,6 +61,7 @@ if type(Config.Buttons) ~= "table" then Config.Buttons = {} end
 Config.LobbyPlaceId = LOBBY_ID
 Config.ClickMode = Config.ClickMode or "Auto"
 Config.PadSuffix = {} -- tidak dipakai lagi (remote ditentukan dari atribut LobbyId)
+if Config.AutoUnits == "unit_tomato_plant" then Config.AutoUnits = "" end -- default lama; kosong = semua slot
 if Config.ScriptUrl == nil or Config.ScriptUrl == "" then Config.ScriptUrl = SCRIPT_URL end
 local Flags = Config.Flags
 
@@ -760,6 +761,13 @@ local function onRemote(remote, method, packed, clock)
             Track.userPlaced = Track.userPlaced or {}
             table.insert(Track.userPlaced, parg.Position)
             if #Track.userPlaced > 30 then table.remove(Track.userPlaced, 1) end
+        end
+        local un = tostring(packed[1])
+        Track.knownSet = Track.knownSet or {}
+        if not Track.knownSet[un] then
+            Track.knownSet[un] = true
+            Track.knownList = Track.knownList or {}
+            table.insert(Track.knownList, un)
         end
         if Spy.Recording then
             local args = {}
@@ -1592,6 +1600,72 @@ local function placeAt(unitName, pos)
     return ok and ret == true
 end
 
+-- unit di slot pemain: elemen GUI bernama unit_xxx yang terlihat (hotbar), cadangan: data pemain / unit yang pernah ditaruh
+local function detectUnits(force)
+    if not force and Track.unitCache and os.clock() - (Track.unitCacheAt or 0) < 5 then
+        return Track.unitCache, Track.unitSrc
+    end
+    local out, seen, src = {}, {}, "-"
+    local function add(n)
+        if type(n) == "string" and n:match("^unit_[%w_]+$") and not seen[n] then
+            seen[n] = true
+            out[#out + 1] = n
+        end
+    end
+    local pg = LP:FindFirstChildOfClass("PlayerGui")
+    if pg then
+        local hits, cnt = {}, 0
+        for _, d in ipairs(pg:GetDescendants()) do
+            cnt = cnt + 1
+            if cnt % 3000 == 0 then task.wait() end
+            if d:IsA("GuiObject") and not isOwn(d) then
+                local nm, hit = d.Name, nil
+                local nl = nm:lower()
+                if nm:match("^unit_[%w_]+$") then
+                    hit = nm
+                elseif nl:find("slot", 1, true) or nl:find("unit", 1, true) or nl:find("hotbar", 1, true) then
+                    for _, v in pairs(d:GetAttributes()) do
+                        if type(v) == "string" and v:match("^unit_[%w_]+$") then hit = v break end
+                    end
+                end
+                if hit and visibleChain(d) then hits[#hits + 1] = { n = hit, d = d } end
+            end
+        end
+        table.sort(hits, function(a, b)
+            local ay, by = a.d.AbsolutePosition.Y, b.d.AbsolutePosition.Y
+            if math.abs(ay - by) > 20 then return ay < by end
+            return a.d.AbsolutePosition.X < b.d.AbsolutePosition.X
+        end)
+        for _, h in ipairs(hits) do add(h.n) end
+        if #out > 0 then src = "slot GUI" end
+    end
+    if #out == 0 then
+        for _, c in ipairs(LP:GetChildren()) do
+            if c.Name ~= "PlayerGui" and c.Name ~= "PlayerScripts" then
+                for _, v in pairs(c:GetAttributes()) do add(v) end
+                local m = 0
+                for _, d in ipairs(c:GetDescendants()) do
+                    m = m + 1
+                    if m > 400 then break end
+                    if d:IsA("StringValue") then add(d.Value) end
+                    for _, v in pairs(d:GetAttributes()) do add(v) end
+                end
+            end
+        end
+        for _, v in pairs(LP:GetAttributes()) do add(v) end
+        if #out > 10 then -- terlalu banyak = kemungkinan seluruh inventori, bukan loadout
+            out, seen = {}, {}
+        end
+        if #out > 0 then src = "data pemain" end
+    end
+    if #out == 0 and Track.knownList then
+        for _, n in ipairs(Track.knownList) do add(n) end
+        if #out > 0 then src = "unit yang pernah kamu taruh" end
+    end
+    Track.unitCache, Track.unitCacheAt, Track.unitSrc = out, os.clock(), src
+    return out, src
+end
+
 local function autoPlayStep()
     if (Track.autoPlaced or 0) >= (Config.MaxAuto or 6) then return end
     local names = {}
@@ -1599,11 +1673,12 @@ local function autoPlayStep()
         w = trim(w)
         if w ~= "" then names[#names + 1] = w end
     end
-    if #names == 0 and Track.lastPlaceName then names[1] = Track.lastPlaceName end
+    if #names == 0 then names = (detectUnits(false)) end
+    if #names == 0 and Track.lastPlaceName then names = { Track.lastPlaceName } end
     if #names == 0 then
-        if not Track.warnUnits then
-            Track.warnUnits = true
-            notify("Auto Play", "Isi nama unit di kolom 'Unit auto play' (atau taruh 1 unit manual dulu)", 6)
+        if os.clock() - (Track.warnUnits or -100) > 30 then
+            Track.warnUnits = os.clock()
+            notify("Auto Play", "Unit slot tidak terbaca. Taruh tiap unit sekali secara manual, atau isi nama unit di kolom.", 7)
         end
         return
     end
@@ -1622,23 +1697,26 @@ local function autoPlayStep()
     local n = Track.autoPlaced or 0
     local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1), n)
     if #list == 0 then return end
-    local name = names[(n % #names) + 1]
-    local tried = 0
-    for _, c in ipairs(list) do
-        if not Flags.AutoPlay then return end
-        local pos = groundAt(c.pos)
-        local bk = badKey(pos)
-        local bad = Track.autoBad[bk]
-        if (not tooClose(pos)) and not (bad and os.clock() - bad < 40) then
-            tried = tried + 1
-            if placeAt(name, pos) then
-                Track.autoPlaced = n + 1
-                table.insert(Track.autoPos, pos)
-                return
+    local calls = 0
+    for u = 0, #names - 1 do -- putar semua slot; unit yang gagal (mis. mahal) dilewati ke unit berikutnya
+        local name = names[(n + u) % #names + 1]
+        local tried = 0
+        for _, c in ipairs(list) do
+            if not Flags.AutoPlay or calls >= 6 then return end
+            local pos = groundAt(c.pos)
+            local bk = name .. "|" .. badKey(pos)
+            local bad = Track.autoBad[bk]
+            if (not tooClose(pos)) and not (bad and os.clock() - bad < 40) then
+                tried, calls = tried + 1, calls + 1
+                if placeAt(name, pos) then
+                    Track.autoPlaced = n + 1
+                    table.insert(Track.autoPos, pos)
+                    return
+                end
+                Track.autoBad[bk] = os.clock() -- gagal dilewati 40 detik (bisa karena uang, jadi dicoba lagi nanti)
+                if tried >= 2 then break end
+                task.wait(0.3)
             end
-            Track.autoBad[bk] = os.clock() -- posisi gagal dilewati 40 detik (bisa karena uang, jadi dicoba lagi nanti)
-            if tried >= 3 then return end
-            task.wait(0.3)
         end
     end
 end
@@ -1907,9 +1985,15 @@ do
         saveConfig()
     end)
     s.CreateLabel({ Title = "1% = dekat spawn musuh | 100% = dekat base" })
-    s.CreateBox({ Title = "Unit auto play (pisah koma)", Placeholder = "unit_tomato_plant", Default = Config.AutoUnits or "unit_tomato_plant" }, function(t)
+    s.CreateBox({ Title = "Unit auto play (kosong = semua slot)", Placeholder = "kosong / unit_a, unit_b", Default = Config.AutoUnits or "" }, function(t)
         Config.AutoUnits = tostring(t or "")
         saveConfig()
+    end)
+    s.CreateButton({ Title = "Cek unit slot" }, function()
+        task.spawn(function()
+            local list, src = detectUnits(true)
+            notify("Unit slot", #list > 0 and (table.concat(list, ", ") .. " (" .. src .. ")") or "Tidak terbaca. Taruh tiap unit sekali manual atau isi kolom unit.", 9)
+        end)
     end)
     s.CreateSlider({ Title = "Maks unit auto play", Min = 1, Max = 30, Default = Config.MaxAuto or 6 }, function(v)
         Config.MaxAuto = v
