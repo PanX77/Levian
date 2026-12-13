@@ -360,17 +360,36 @@ local function pressButton(b)
     return signalClick(b) or mouseClick(b)
 end
 
+local BtnCache, BtnCacheAt = {}, -100
+local function guiButtons() -- daftar tombol di-cache 5 detik supaya tidak scan PlayerGui terus-menerus
+    local now = os.clock()
+    if now - BtnCacheAt > 5 then
+        BtnCacheAt = now
+        local list = {}
+        local pg = LP:FindFirstChildOfClass("PlayerGui")
+        if pg then
+            for _, b in ipairs(pg:GetDescendants()) do
+                if (b:IsA("TextButton") or b:IsA("ImageButton")) and not isOwn(b) then
+                    list[#list + 1] = { b = b, t = btnText(b) }
+                end
+            end
+        end
+        BtnCache = list
+    end
+    return BtnCache
+end
+
 local function clickByText(words, maxPress)
-    local pg = LP:FindFirstChildOfClass("PlayerGui")
-    if not pg then return 0 end
     local n = 0
-    for _, b in ipairs(pg:GetDescendants()) do
-        if (b:IsA("TextButton") or b:IsA("ImageButton")) and not isOwn(b) and visibleChain(b) then
-            local t = btnText(b)
+    for _, e in ipairs(guiButtons()) do
+        local b = e.b
+        if b.Parent then
             for _, w in ipairs(words) do
-                if t:find(w, 1, true) then
-                    pressButton(b)
-                    n = n + 1
+                if e.t:find(w, 1, true) then
+                    if visibleChain(b) then
+                        pressButton(b)
+                        n = n + 1
+                    end
                     break
                 end
             end
@@ -433,10 +452,12 @@ end
 
 ---------------------------------------------------------------- HELPER GAME
 local RS = game:GetService("ReplicatedStorage")
-local RemoteCache = {}
+local RemoteCache, RemoteNeg = {}, {}
 local function findRemote(prefix)
     local c = RemoteCache[prefix]
     if c and c.Parent then return c end
+    local neg = RemoteNeg[prefix]
+    if neg and os.clock() - neg < 5 then return nil end
     local best
     for _, d in ipairs(RS:GetDescendants()) do
         if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
@@ -445,6 +466,7 @@ local function findRemote(prefix)
         end
     end
     RemoteCache[prefix] = best
+    if not best then RemoteNeg[prefix] = os.clock() end
     return best
 end
 
@@ -472,17 +494,24 @@ local function parseWave(t)
     local n = t:match("^%s*wave%s*:?%s*(%d+)") or t:match("wave%s*:?%s*(%d+)")
     return n and tonumber(n) or nil
 end
+local WaveNextScan = 0
 local function getWave()
     if WaveLabel and WaveLabel.Parent then
         local n = parseWave(WaveLabel.Text)
         if n then return n end
     end
+    if os.clock() < WaveNextScan then return nil end
+    WaveNextScan = os.clock() + 15 -- kalau label tidak ketemu, jangan scan lagi selama 15 detik
     local pg = LP:FindFirstChildOfClass("PlayerGui")
     if not pg then return nil end
     for _, l in ipairs(pg:GetDescendants()) do
         if l:IsA("TextLabel") and l.Visible and not isOwn(l) then
             local n = parseWave(l.Text)
-            if n then WaveLabel = l return n end
+            if n then
+                WaveLabel = l
+                WaveNextScan = 0
+                return n
+            end
         end
     end
     return nil
@@ -630,7 +659,6 @@ local function onRemote(remote, method, packed, clock)
         table.insert(Spy.Log, { id = Spy.Count, remote = remote, method = method, packed = packed, time = os.date("%H:%M:%S") })
         if #Spy.Log > 60 then table.remove(Spy.Log, 1) end
         Spy.Last = remote.Name .. ":" .. method
-        if Spy.OnLog then Spy.OnLog(Spy.Last) end
     end
 
 
@@ -1272,6 +1300,7 @@ do
     task.spawn(function()
         while true do
             lblHook.SetText(("Hook: %s | panggilan: %d (diabaikan %d)"):format(hooked and "aktif" or "TIDAK ADA", Spy.Total or 0, Spy.Ignored or 0))
+            lblLast.SetText("Remote terakhir: " .. tostring(Spy.Last))
             task.wait(1.5)
         end
     end)
@@ -1435,7 +1464,7 @@ end)
 loopFlag("AutoCutscene", inGame, function()
     if os.clock() - (Track.matchStart or 0) < 120 then
         gcall("SkipMapEntryCutscene")
-        act("Cutscene")
+        if Config.Buttons.Cutscene then pressPaths("Cutscene") end
     end
 end, 0.5)
 
