@@ -12,7 +12,8 @@ local UI_URL       = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads
 local DISCORD_LINK = "https://discord.gg/Mc2YpMT2cF"
 local LOBBY_ID     = 108533757090220
 local GAME_ID      = 123516946198836
-local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/GTD.lua"
+local SCRIPT_URL   = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/loader.lua" -- dijalankan ulang setelah teleport
+local EVENT_ID     = "elf" -- nama event aktif (argumen ke-4 LobbySetMap)
 
 ---------------------------------------------------------------- SERVICES
 local Players         = game:GetService("Players")
@@ -499,31 +500,52 @@ local Track = { ids = {}, pending = nil, confirmed = 0, placed = {}, matchStart 
 
 -- membaca wave dari teks GUI (mis. "Wave 5/30")
 local WaveLabel
+local WaveNextScan = 0
 local function parseWave(t)
     t = tostring(t or ""):lower()
+    if t:find("best", 1, true) or t:find("record", 1, true) or t:find("highest", 1, true) or t:find("max", 1, true) then return nil end
     local n = t:match("^%s*wave%s*:?%s*(%d+)") or t:match("wave%s*:?%s*(%d+)")
     return n and tonumber(n) or nil
 end
-local WaveNextScan = 0
-local function getWave()
-    if WaveLabel and WaveLabel.Parent then
-        local n = parseWave(WaveLabel.Text)
-        if n then return n end
-    end
-    if os.clock() < WaveNextScan then return nil end
-    WaveNextScan = os.clock() + 15 -- kalau label tidak ketemu, jangan scan lagi selama 15 detik
+
+local function waveVisible(l)
+    return l.Parent ~= nil and visibleChain(l) and l.AbsoluteSize.X > 0 and l.AbsoluteSize.Y > 0
+end
+
+local function scanWave()
     local pg = LP:FindFirstChildOfClass("PlayerGui")
     if not pg then return nil end
+    local best, bestScore, bestN
     for _, l in ipairs(pg:GetDescendants()) do
-        if l:IsA("TextLabel") and l.Visible and not isOwn(l) then
+        if l:IsA("TextLabel") and not isOwn(l) then
             local n = parseWave(l.Text)
-            if n then
-                WaveLabel = l
-                WaveNextScan = 0
-                return n
+            if n and waveVisible(l) then
+                local score = 0
+                if l.Text:lower():find("wave%s*:?%s*%d+%s*/%s*%d+") then score = score + 3 end
+                if l.Name:lower():find("wave", 1, true) then score = score + 2 end
+                if l.Parent and l.Parent.Name:lower():find("wave", 1, true) then score = score + 1 end
+                if not bestScore or score > bestScore then best, bestScore, bestN = l, score, n end
             end
         end
     end
+    return best, bestN
+end
+
+-- label wave dicek ulang tiap panggilan (hilang/tersembunyi setelah replay -> cari lagi)
+local function getWave(force)
+    if not force and WaveLabel and waveVisible(WaveLabel) then
+        local n = parseWave(WaveLabel.Text)
+        if n then return n end
+    end
+    if not force and os.clock() < WaveNextScan then return nil end
+    WaveNextScan = os.clock() + 3
+    local l, n = scanWave()
+    if l then
+        WaveLabel = l
+        WaveNextScan = 0
+        return n
+    end
+    WaveLabel = nil
     return nil
 end
 
@@ -547,6 +569,11 @@ end
 
 local function applyAutoSkip()
     if inGame() and (Flags.AutoNext or Flags.AutoSkip) then gcall("SetAutoSkip", true) end
+end
+
+-- kecepatan game (ChangeTickSpeed): dikirim ulang tiap match baru karena bisa kembali ke 1x
+local function applySpeed()
+    if inGame() and type(Config.GameSpeed) == "number" then gcall("ChangeTickSpeed", Config.GameSpeed) end
 end
 
 ---------------------------------------------------------------- PAD LOBBY
@@ -1070,6 +1097,8 @@ local function probeSuffix(pd)
 end
 
 -- map yang boleh dipilih di pad ini (atribut AllowedMaps / EndlessMaps)
+local EVENT_MODES = { ["Play (Classic)"] = true, ["New Santa Showdown (Event)"] = true, ["Corn Maze"] = true, ["Survival Mode"] = true }
+
 local function padMap(pd)
     local want = Config.MapId or "map_farm"
     if not pd then return want, nil end
@@ -1103,7 +1132,11 @@ local function joinMap(suffix, pd)
     if model and model:GetAttribute("Mode") ~= nil then diff = nil end -- Endless / Sandbox tanpa difficulty
     local global = Flags.JoinGlobal == true and not (model and model:GetAttribute("GlobalEnabled") == false)
     local mod = nil
-    if (not model) or model:GetAttribute("ModifiersEnabled") == true then mod = modArg() end
+    if model and model:GetAttribute("ModifiersEnabled") == true then
+        mod = modArg()
+    elseif Flags.JoinEvent and pd and EVENT_MODES[pd.mode] then
+        mod = EVENT_ID
+    end
     local ok, err = gcall("LobbySetMap" .. sfx, map, diff, global, mod)
     if not ok then return false, err end
     task.wait(0.8)
@@ -1581,17 +1614,18 @@ pcall(function()
 end)
 
 local function queueExecute()
+    if Track.execQueued then return end
     local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
     if not q then notify("Auto Execute", "Executor tidak mendukung queue_on_teleport", 4) return end
-    local url = Config.ScriptUrl
-    if url and url ~= "" then
-        q(('loadstring(game:HttpGet(%q))()'):format(url))
-    elseif hasFS and isfile("Levian Hub/GTD.lua") then
-        q('loadstring(readfile("Levian Hub/GTD.lua"))()')
-    else
-        notify("Auto Execute", "Isi Script URL di Settings (atau simpan script ke Levian Hub/GTD.lua)", 5)
+    if pcall(q, ('task.wait(1) loadstring(game:HttpGet(%q))()'):format(SCRIPT_URL)) then
+        Track.execQueued = true
     end
 end
+pcall(function()
+    LP.OnTeleport:Connect(function()
+        if Flags.AutoExecute then queueExecute() end
+    end)
+end)
 
 task.spawn(function() -- walk around
     while true do
@@ -1734,25 +1768,16 @@ do
         Config.MapId = v
         saveConfig()
     end)
-    s.CreateBox({ Title = "Map ID kustom (opsional)", Placeholder = "map_xxx" }, function(t)
-        if trim(t) ~= "" then Config.MapId = trim(t) saveConfig() end
-    end)
     s.CreateDropdown({ Title = "Difficulty (none = tanpa difficulty)", List = DIFFS, Default = Config.Difficulty or "dif_easy" }, function(v)
         Config.Difficulty = v
         saveConfig()
     end)
-    s.CreateBox({ Title = "Modifier (opsional, mis. elf)", Placeholder = "kosong = tanpa", Default = Config.Modifier or "" }, function(t)
+    s.CreateBox({ Title = "Modifier (khusus mode Modifiers)", Placeholder = "kosong = tanpa", Default = Config.Modifier or "" }, function(t)
         Config.Modifier = trim(t)
         saveConfig()
     end)
     tg(s, "JoinGlobal", "Global (gabung lobby pemain lain)", "Mati = lokal. Tidak berpengaruh kalau main solo")
-    s.CreateBox({ Title = "Format PVP (1v1 / 2v2)", Placeholder = "1v1", Default = Config.PvpFormat or "1v1" }, function(t)
-        if trim(t) ~= "" then Config.PvpFormat = trim(t) saveConfig() end
-    end)
-    s.CreateBox({ Title = "Suffix remote lobby (kosong = otomatis)", Placeholder = "mis. 39", Default = Config.JoinSuffix or "" }, function(t)
-        Config.JoinSuffix = trim(t)
-        saveConfig()
-    end)
+    tg(s, "JoinEvent", "Event", "Aktif: mode Classic, Santa Showdown, Corn Maze, dan Survival otomatis ikut event")
     tg(s, "AutoJoin", "Auto Join Map", "Otomatis: masuk pad (default Play Area 1 Solo), set map, start lobby")
     s.CreateButton({ Title = "Join Sekarang" }, function()
         task.spawn(function()
@@ -1766,13 +1791,6 @@ do
     s.CreateButton({ Title = "Copy info pad lobby" }, function()
         if #Pads.list == 0 then scanPads() end
         notify("Joiner", copy(padReport()) and "Info pad disalin" or "Clipboard tidak didukung", 3)
-    end)
-    s.CreateButton({ Title = "Simpan posisi area join manual (cadangan)" }, function()
-        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-        if not hrp then notify("Joiner", "Karakter belum siap", 3) return end
-        Config.JoinPos = { r3(hrp.Position.X), r3(hrp.Position.Y), r3(hrp.Position.Z) }
-        saveConfig()
-        notify("Joiner", "Posisi area join tersimpan (dipakai kalau pad tidak dipilih)", 3)
     end)
     task.spawn(function()
         task.wait(2)
@@ -1797,6 +1815,14 @@ do
     tg(s, "AutoStart", "Auto Start", "Mulai match otomatis")
     tg(s, "AutoRestart", "Auto Restart", "Restart match otomatis")
     tg(s, "AutoCutscene", "Auto Skip Cutscene", "Lewati cutscene masuk map")
+    local SPEEDS = { "1x", "2x", "3x (gamepass)" }
+    s.CreateDropdown({ Title = "Kecepatan game", List = SPEEDS, Default = Config.GameSpeed and SPEEDS[Config.GameSpeed] or nil }, function(v)
+        local n = tonumber(tostring(v):match("^(%d)"))
+        if not n then return end
+        Config.GameSpeed = n
+        saveConfig()
+        task.spawn(applySpeed)
+    end)
     s.CreateSlider({ Title = "Jeda aksi (detik)", Min = 0.5, Max = 10, Default = Config.Delay or 2, Precise = true }, function(v)
         Config.Delay = v
         saveConfig()
@@ -1941,8 +1967,8 @@ do
     PlayToggle = tg(s, "PlayMacro", "Play Macro", "Aktif = macro diulang otomatis tiap match baru", function() Track.macroDone = nil end)
     tg(s, "IgnoreTime", "Ignore Time", "Macro jalan tanpa menunggu wave atau waktu")
     s.CreateButton({ Title = "Cek Wave saat ini" }, function()
-        local w = getWave()
-        notify("Wave", w and ("Wave " .. w .. (WaveLabel and (" | " .. WaveLabel:GetFullName()) or "")) or "Wave tidak terbaca (macro memakai waktu)", 6)
+        local w = getWave(true)
+        notify("Wave", w and ("Wave " .. w .. (WaveLabel and (" | " .. WaveLabel:GetFullName() .. ' | "' .. WaveLabel.Text .. '"') or "")) or "Wave tidak terbaca (macro memakai waktu)", 8)
     end)
 
     local lblRec = s.CreateLabel({ Title = "Rekaman: -" })
@@ -1988,11 +2014,6 @@ do
     tg(s, "AutoExecute", "Auto Execute", "Jalankan script otomatis setelah teleport/rejoin", function(v)
         if v then queueExecute() end
     end)
-    s.CreateBox({ Title = "Script URL", Placeholder = "link raw script ini", Default = Config.ScriptUrl }, function(t)
-        Config.ScriptUrl = trim(t)
-        saveConfig()
-        if Flags.AutoExecute then queueExecute() end
-    end)
     tg(s, "AutoMinimize", "Auto Minimize", "Sembunyikan UI otomatis setelah dimuat", function(v)
         if v then task.delay(2, function() Main.SetVisible(false) end) end
     end)
@@ -2003,18 +2024,6 @@ do
         saveConfig()
     end)
 
-    local lblLobby = s.CreateLabel({ Title = "Lobby PlaceId: " .. tostring(Config.LobbyPlaceId or "belum diset (semua fitur jalan di mana saja)") })
-    s.CreateButton({ Title = "Set tempat ini sebagai Lobby" }, function()
-        Config.LobbyPlaceId = game.PlaceId
-        saveConfig()
-        lblLobby.SetText("Lobby PlaceId: " .. game.PlaceId)
-        notify("Lobby", "Fitur Lobby/Joiner hanya jalan di PlaceId ini; Game di tempat lain", 5)
-    end)
-    s.CreateButton({ Title = "Reset Lobby" }, function()
-        Config.LobbyPlaceId = LOBBY_ID
-        saveConfig()
-        lblLobby.SetText("Lobby PlaceId: " .. LOBBY_ID)
-    end)
 end
 
 -- 8. Spy
@@ -2392,12 +2401,14 @@ loopFlag("AutoPlay", inGame, autoPlayStep, 2)
 
 task.spawn(function() -- pengawas match + pemutar macro
     local lastKey = contextKey()
+    task.delay(4, applySpeed)
     while true do
         local key = contextKey()
         if key ~= lastKey then
             lastKey = key
             onNewMatch()
             task.spawn(applyAutoSkip)
+            task.spawn(applySpeed)
         end
         if Flags.PlayMacro and inGame() and Track.macroDone ~= key then
             local data = loadMacro(Config.Macro)
