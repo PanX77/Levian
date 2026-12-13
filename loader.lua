@@ -43,6 +43,7 @@ local games = {
 	[81748781442029] = "Fps.lua", -- warfare
 	[108428559529058] = "Fps.lua", -- hypershot duels
 	[108533757090220] = "GTD.lua", -- Garden Tower Defense
+	[123516946198836 ] = "GTD.lua", -- Garden Tower Defense game
 }
 
 
