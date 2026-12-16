@@ -1282,7 +1282,10 @@ end
 local function summonNow(kind, amt)
     amt = amt or 1
     -- bawaan hasil spy: BuyUnitBox(boxId, jumlah)
-    local BOX = { S1 = "ub_classic_v4", S2 = "ub_tropical", S3 = "ub_volcano", SE = "ub_christmas26" }
+    local BOX = { classic = "ub_classic_v4", enchanted = "ub_enchanted", sun = "ub_sun", astral = "ub_astral", mushroom = "ub_mushroom",
+        crystal = "ub_crystal", tropical = "ub_tropical", bee = "ub_bee", corrupted = "ub_corrupted", greenhouse = "ub_greenhouse",
+        galaxy = "ub_galaxy", aqua = "ub_aqua", volcano = "ub_volcano", SE = "ub_christmas26" }
+    kind = ({ S1 = "classic", S2 = "tropical", S3 = "volcano" })[kind] or kind
     local POS = { SE = { 121.188, 64.753, 1001.03 } }
     local cfg0 = Config.Summon[kind]
     local boxId = BOX[kind]
@@ -1988,36 +1991,42 @@ do
     end)
     tg(s, "AutoClaim", "Auto Claim Reward", "Repeat claim (lobby)")
 
-    local PICKS = { "Choice 1", "Choice 2", "Choice 3" }
+    local sm = p.CreateSection({ Title = "Summon" })
+    local CRATES = { "Classic", "Enchanted", "Sun", "Astral", "Mushroom", "Crystal", "Tropical", "Bee", "Corrupted", "Greenhouse", "Galaxy", "Aqua", "Volcano" }
     local AMTS = { "1x", "10x" }
     local function amtOf(v) return tonumber(tostring(v):match("(%d+)")) or 1 end
-    s.CreateDropdown({ Title = "Normal summon", List = PICKS, Default = PICKS[tonumber(tostring(Config.SummonPick or "S1"):match("(%d)")) or 1] }, function(v)
-        Config.SummonPick = "S" .. (tostring(v):match("(%d)") or "1")
+    local pick = tostring(Config.SummonPick or "classic")
+    pick = ({ S1 = "classic", S2 = "tropical", S3 = "volcano" })[pick] or pick
+    Config.SummonPick = pick
+    local defCrate = "Classic"
+    for _, c in ipairs(CRATES) do if c:lower() == pick then defCrate = c end end
+    sm.CreateDropdown({ Title = "Crate", List = CRATES, Default = defCrate }, function(v)
+        Config.SummonPick = tostring(v):lower()
         saveConfig()
     end)
-    s.CreateDropdown({ Title = "Normal summon amount", List = AMTS, Default = (Config.SummonAmt == 10) and "10x" or "1x" }, function(v)
+    sm.CreateDropdown({ Title = "Amount", List = AMTS, Default = (Config.SummonAmt == 10) and "10x" or "1x" }, function(v)
         Config.SummonAmt = amtOf(v)
         saveConfig()
     end)
-    s.CreateButton({ Title = "Summon Units" }, function()
+    sm.CreateButton({ Title = "Summon Units" }, function()
         task.spawn(function()
-            local ok, rep = summonNow(Config.SummonPick or "S1", Config.SummonAmt or 1)
+            local ok, rep = summonNow(Config.SummonPick or "classic", Config.SummonAmt or 1)
             if not ok then notify("Summon", "Failed: " .. tostring(rep), 5) end
         end)
     end)
-    tg(s, "AutoSummon", "Auto Summon Units", "Repeat summon (lobby)")
+    tg(sm, "AutoSummon", "Auto Summon Units", "Repeat summon (lobby)")
 
-    s.CreateDropdown({ Title = "Event summon amount", List = AMTS, Default = (Config.SummonEvtAmt == 10) and "10x" or "1x" }, function(v)
+    sm.CreateDropdown({ Title = "Event amount", List = AMTS, Default = (Config.SummonEvtAmt == 10) and "10x" or "1x" }, function(v)
         Config.SummonEvtAmt = amtOf(v)
         saveConfig()
     end)
-    s.CreateButton({ Title = "Summon Event" }, function()
+    sm.CreateButton({ Title = "Summon Event" }, function()
         task.spawn(function()
             local ok, rep = summonNow("SE", Config.SummonEvtAmt or 1)
             if not ok then notify("Summon Event", "Failed: " .. tostring(rep), 5) end
         end)
     end)
-    tg(s, "AutoSummonEvent", "Auto Summon Event", "Repeat event summon (lobby)")
+    tg(sm, "AutoSummonEvent", "Auto Summon Event", "Repeat event summon (lobby)")
 end
 
 -- 3. Joiner
@@ -2292,7 +2301,7 @@ do
         table.sort(steps, function(a, b) return a.t < b.t end)
         local cur = loadMacro(Config.Macro)
         local name = Config.Macro
-        if not name then name = "Macro_" .. os.date("%H%M%S") end -- re-record overwrites the selected macro
+        if not name or (cur and #cur.steps > 0) then name = "Macro_" .. os.date("%H%M%S") end -- never overwrite a macro that has data
         saveMacro(name, { name = name, version = 1, steps = steps })
         refreshMacros()
         ddMacro.SetValue(name)
@@ -2333,57 +2342,6 @@ do
 
 end
 
--- 8. Spy Summon
-do
-    local p = Main.CreatePage({ Page_Title = "Spy Summon" })
-    local s = p.CreateSection({ Title = "Summon location & action spy" })
-    local KLIST = { "Normal Summon - Choice 1", "Normal Summon - Choice 2", "Normal Summon - Choice 3", "Summon Event" }
-    local KMAP = { [KLIST[1]] = "S1", [KLIST[2]] = "S2", [KLIST[3]] = "S3", [KLIST[4]] = "SE" }
-    local selKind, selAmt = "S1", 1
-
-    s.CreateDropdown({ Title = "Summon type", List = KLIST, Default = KLIST[1] }, function(v) selKind = KMAP[v] or "S1" end)
-    s.CreateDropdown({ Title = "Summon amount", List = { "1x", "10x" }, Default = "1x" }, function(v)
-        selAmt = tonumber(tostring(v):match("(%d+)")) or 1
-    end)
-    local lblEv = s.CreateLabel({ Title = "Spy: idle" })
-    SS.OnEvent = function(txt) lblEv.SetText("Spy: " .. txt) end
-
-    s.CreateButton({ Title = "1. Save location (stand at summon area)" }, function()
-        task.spawn(function()
-            local ok, info = saveSummonLocation(selKind)
-            notify("Location " .. (KIND_LABEL[selKind] or selKind), ok and info or ("Failed: " .. tostring(info)), 7)
-        end)
-    end)
-    s.CreateButton({ Title = "2. Start action spy (then summon in game)" }, function()
-        startSummonSpy(selKind, selAmt)
-        lblEv.SetText("Spy: recording " .. (KIND_LABEL[selKind] or selKind) .. " " .. selAmt .. "x...")
-    end)
-    s.CreateButton({ Title = "3. Finish spy & save" }, function()
-        finishSummonSpy()
-        lblEv.SetText("Spy: idle")
-    end)
-    s.CreateButton({ Title = "Test selected summon" }, function()
-        task.spawn(function()
-            local ok, rep = summonNow(selKind, selAmt)
-            notify("Test " .. (KIND_LABEL[selKind] or selKind) .. " " .. selAmt .. "x", ok and ("OK: " .. tostring(rep)) or ("Failed: " .. tostring(rep)), 6)
-        end)
-    end)
-    s.CreateButton({ Title = "Summon data status" }, function()
-        for _, k in ipairs({ "S1", "S2", "S3", "SE" }) do
-            local c = Config.Summon[k]
-            notify(KIND_LABEL[k], c and ("location: %s | 1x: %s | 10x: %s"):format(c.pos and "yes" or "-", c["1"] and "yes" or "-", c["10"] and "yes" or "-") or "no data", 5)
-        end
-    end)
-    s.CreateButton({ Title = "Copy spy log" }, function()
-        notify("Spy Summon", copy(table.concat(SS.log, "\n")) and (#SS.log .. " log lines copied") or "Clipboard not supported", 4)
-    end)
-    s.CreateButton({ Title = "Delete selected data" }, function()
-        Config.Summon[selKind] = nil
-        saveConfig()
-        notify("Spy Summon", "Deleted: " .. (KIND_LABEL[selKind] or selKind), 3)
-    end)
-end
-
 ---------------------------------------------------------------- LOOP FITUR
 local function loopFlag(flag, gate, fn, delayMul)
     task.spawn(function()
@@ -2395,7 +2353,7 @@ local function loopFlag(flag, gate, fn, delayMul)
 end
 
 loopFlag("AutoClaim", inLobby, function() act("ClaimReward") end, 5)
-loopFlag("AutoSummon", inLobby, function() summonNow(Config.SummonPick or "S1", Config.SummonAmt or 1) end, 2)
+loopFlag("AutoSummon", inLobby, function() summonNow(Config.SummonPick or "classic", Config.SummonAmt or 1) end, 2)
 loopFlag("AutoSummonEvent", inLobby, function() summonNow("SE", Config.SummonEvtAmt or 1) end, 2)
 loopFlag("AutoJoin", inLobby, function()
     local ok = joinNow()
