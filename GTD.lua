@@ -1273,6 +1273,18 @@ end
 -- kind: S1 / S2 / S3 (summon biasa) atau SE (event); amt: 1 atau 10
 local function summonNow(kind, amt)
     amt = amt or 1
+    -- bawaan hasil spy: BuyUnitBox(boxId, jumlah)
+    local BOX = { S1 = "ub_classic_v4", S2 = "ub_tropical", S3 = "ub_volcano", SE = "ub_christmas26" }
+    local POS = { SE = { 121.188, 64.753, 1001.03 } }
+    local cfg0 = Config.Summon[kind]
+    local boxId = BOX[kind]
+    if boxId and not (cfg0 and cfg0[tostring(amt)] and cfg0[tostring(amt)].custom) then
+        goArea((cfg0 and cfg0.pos) or POS[kind] or { 61.519, 65.678, 1020.105 }, nil, "sm" .. kind)
+        local rem = findRemote("BuyUnitBox$") or findRemote("BuyUnitBox")
+        if not rem then return false, "remote BuyUnitBox tidak ditemukan" end
+        local ok, ret = invoke(rem, boxId, amt)
+        return ok, boxId .. " x" .. amt .. (ret ~= nil and (" -> " .. fmtVal(ret)) or "")
+    end
     local cfg = Config.Summon[kind]
     if not cfg then return false, "belum di-spy (tab Spy Summon)" end
     if cfg.pos then goArea(cfg.pos, cfg.target, "sm" .. kind) end
@@ -1818,8 +1830,10 @@ local function autoPlayStep()
     local list = placeCandidates(pts, math.clamp((Config.PlacePct or 15) / 100, 0, 1), n)
     if #list == 0 then return false end
     local calls = 0
-    for u = 0, #names - 1 do -- putar semua slot; unit yang kurang uang dilewati ke unit berikutnya
-        local name = names[(n + u) % #names + 1]
+    local order = {}
+    for _, nm in ipairs(names) do order[#order + 1] = nm end
+    for i = #order, 2, -1 do local j = math.random(i); order[i], order[j] = order[j], order[i] end -- acak: tanpa urutan slot
+    for _, name in ipairs(order) do -- unit yang uangnya kurang dilewati, coba unit lain yang bisa dibeli
         if os.clock() >= (Track.unitCool[name] or 0) then
             local tried = 0
             for _, c in ipairs(list) do
@@ -1836,7 +1850,7 @@ local function autoPlayStep()
                         return true
                     end
                     if why == "cash" then
-                        Track.unitCool[name] = os.clock() + 5 -- uang kurang: coba unit lain / tunggu
+                        Track.unitCool[name] = os.clock() + 1.5 -- uang kurang: coba unit lain / tunggu
                         break
                     end
                     Track.autoBad[bk] = os.clock() -- posisi ditolak: lewati 40 detik
