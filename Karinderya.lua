@@ -155,6 +155,7 @@ local Config = {
     MoveWarnDist = 100,   -- mark a single move above this many studs as [FAR]
     MoveWarnSpeed = 150,  -- mark moves faster than this (studs/second) as [FAST]
 
+    Console = false,       -- true = print status / warnings to the F9 console
     Notifications = false, -- true = show popups again (Shop Spy popups are always shown)
 
     Delay = 0.8,             -- pause between loop iterations (seconds)
@@ -280,6 +281,14 @@ local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "
 local State, Run, Active = {}, {}, {}
 for _, k in ipairs(Keys) do State[k] = false; Run[k] = 0; Active[k] = false end
 local Toggles = {}
+
+-- local copies, so other scripts in the executor keep their own print / warn
+local rawPrint = print
+local print, warn = print, warn
+if not Config.Console then
+    print = function() end
+    warn = function() end
+end
 
 -- popups: off by default (Config.Notifications). The Shop Spy keeps its own popups.
 local function notify(t)
@@ -1440,37 +1449,10 @@ local function refreshDropdown(dd, list)
     if not ok then pcall(function() dd:Refresh(list) end) end
 end
 
--- ===== Spy: records the buttons the user clicks =====
-local Recorded = {}
-local SpyOn, SpyConns, SpyAdded, SpyPrompt = false, {}, nil, nil
-local lastClick = nil -- { t, name } of the last button clicked while spying
-
-local function chainOf(btn)
-    local c, cur, gui = {}, btn, playerGui()
-    while cur and cur ~= gui do table.insert(c, 1, cur.Name); cur = cur.Parent end
-    return c
-end
-
-local function resolveChain(chain)
-    local cur = playerGui()
-    for _, n in ipairs(chain) do cur = cur and cur:FindFirstChild(n) end
-    return cur
-end
-
-local function recordedButton(e)
-    if e.inst and e.inst.Parent then return e.inst end
-    local r = resolveChain(e.chain)
-    if r and (r:IsA("TextButton") or r:IsA("ImageButton")) then e.inst = r return r end
-    return nil
-end
-
 local function allItemNames()
     local names, seen = {}, {}
     for _, e in ipairs(Catalog) do
         if not seen[e.name] then seen[e.name] = true; table.insert(names, e.name) end
-    end
-    for _, e in ipairs(Recorded) do
-        if not e.prompt and not seen[e.name] then seen[e.name] = true; table.insert(names, e.name) end
     end
     return names
 end
@@ -1479,206 +1461,6 @@ local function refreshShopItems()
     local names = allItemNames()
     refreshDropdown(ShopDD, names)
     notify({ Title = tr("shop"), Desc = tr("items_found", #names), ShowTime = 3 })
-end
-
-local function recordButton(b)
-    for _, e in ipairs(Recorded) do
-        if e.inst == b then return end
-    end
-    local name = itemNameFor(b)
-    if name == b.Name then
-        local txt = b:IsA("TextButton") and b.Text or ""
-        name = b.Name .. (txt ~= "" and (" (" .. txt .. ")") or "")
-    end
-    local base, n = name, 1
-    local exists = true
-    while exists do
-        exists = false
-        for _, e in ipairs(Recorded) do
-            if e.name == name then exists = true; n = n + 1; name = base .. " #" .. n; break end
-        end
-    end
-    table.insert(Recorded, { name = name, inst = b, chain = chainOf(b) })
-    print(string.format("[Levian Hub] SPY recorded: name='%s' class=%s path=%s", name, b.ClassName, b:GetFullName()))
-    Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_rec", name), ShowTime = 2 })
-    refreshDropdown(ShopDD, allItemNames())
-end
-
--- ===== Remote spy: copies what the game sends to the server when you buy =====
-local function argsToString(args)
-    local t = {}
-    for i = 1, args.n do
-        local v = args[i]
-        local tv = typeof(v)
-        if tv == "Instance" then t[#t + 1] = v:GetFullName()
-        elseif tv == "table" then t[#t + 1] = "{...}"
-        else t[#t + 1] = tostring(v) end
-    end
-    return table.concat(t, ", ")
-end
-
-local function recordRemote(remote, method, args, callT)
-    task.wait(0.2) -- let the click handler store lastClick first
-    if not SpyOn or not lastClick then return end
-    local dt = callT - lastClick.t
-    if dt < -0.5 or dt > 1.2 then return end
-    if string.sub(remote.Name, 1, 3) == "Get" then return end -- state queries, not purchases
-    -- the shop's buy remote: learn the item id so it appears in the list
-    if remote.Name == Config.BuyRemote[#Config.BuyRemote] and type(args[1]) == "string" then
-        local item = lastClick.item or args[1]
-        if addCatalog(args[1], item) then
-            print(string.format("[Levian Hub] SPY new shop item: id='%s' name='%s'", args[1], item))
-            Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_purchase", item), ShowTime = 3 })
-            refreshDropdown(ShopDD, allItemNames())
-        end
-        return
-    end
-    local sig = remote:GetFullName() .. method .. argsToString(args)
-    for _, e in ipairs(Recorded) do
-        if e.sig == sig then return end
-    end
-    local base = lastClick.name .. " [remote]"
-    local name, n = base, 1
-    local exists = true
-    while exists do
-        exists = false
-        for _, e in ipairs(Recorded) do
-            if e.name == name then exists = true; n = n + 1; name = base .. " #" .. n; break end
-        end
-    end
-    table.insert(Recorded, { name = name, remote = remote, method = method, args = args, sig = sig })
-    print(string.format("[Levian Hub] SPY remote: %s:%s(%s)", remote:GetFullName(), method, argsToString(args)))
-    Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_purchase", name), ShowTime = 3 })
-    refreshDropdown(ShopDD, allItemNames())
-end
-
-local remoteHooked = false
-local function installRemoteHook()
-    if remoteHooked then return true end
-    if not (hookmetamethod and getnamecallmethod) then return false end
-    local old
-    local fn = function(self, ...)
-        local method = getnamecallmethod()
-        if SpyOn and (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance"
-            and not (checkcaller and checkcaller()) then
-            local args = table.pack(...)
-            task.spawn(recordRemote, self, method, args, os.clock())
-        end
-        return old(self, ...)
-    end
-    if newcclosure then fn = newcclosure(fn) end
-    old = hookmetamethod(game, "__namecall", fn)
-    remoteHooked = true
-    return true
-end
-
-local function replayRemote(e)
-    task.spawn(function()
-        pcall(function()
-            if not (e.remote and e.remote.Parent) then return end
-            if e.method == "InvokeServer" then
-                e.remote:InvokeServer(table.unpack(e.args, 1, e.args.n))
-            else
-                e.remote:FireServer(table.unpack(e.args, 1, e.args.n))
-            end
-        end)
-    end)
-end
-
--- readable Lua text of a value (for copying)
-local function ser(v, depth)
-    depth = depth or 0
-    local tv = typeof(v)
-    if tv == "string" then return string.format("%q", v)
-    elseif tv == "number" or tv == "boolean" or tv == "nil" then return tostring(v)
-    elseif tv == "Instance" then return "game." .. v:GetFullName()
-    elseif tv == "Vector3" or tv == "CFrame" or tv == "Color3" or tv == "EnumItem" then return tv .. " " .. tostring(v)
-    elseif tv == "table" then
-        if depth >= 3 then return "{...}" end
-        local parts = {}
-        for k, val in pairs(v) do
-            parts[#parts + 1] = "[" .. ser(k, depth + 1) .. "] = " .. ser(val, depth + 1)
-        end
-        return "{ " .. table.concat(parts, ", ") .. " }"
-    end
-    return tostring(v)
-end
-
-local function recordedText()
-    local lines = { "-- Levian Hub shop spy" }
-    for i, e in ipairs(Recorded) do
-        if e.prompt then
-            lines[#lines + 1] = string.format("-- [%d] %s (prompt)\n-- %s\n-- %s", i, e.name, e.path, e.info)
-        elseif e.remote then
-            local a = {}
-            for j = 1, e.args.n do a[#a + 1] = ser(e.args[j]) end
-            lines[#lines + 1] = string.format("-- [%d] %s\ngame.%s:%s(%s)", i, e.name, e.remote:GetFullName(), e.method, table.concat(a, ", "))
-        else
-            lines[#lines + 1] = string.format("-- [%d] %s (button)\n-- %s", i, e.name, table.concat(e.chain or {}, " > "))
-        end
-    end
-    return table.concat(lines, "\n")
-end
-
-local function guiBlocked(b)
-    local cur = b
-    while cur and cur ~= game do
-        if cur:IsA("ScreenGui") and string.find(lower(cur.Name), "levian", 1, true) then return true end
-        cur = cur.Parent
-    end
-    return false
-end
-
-local function hookButton(b)
-    if SpyConns[b] or guiBlocked(b) then return end
-    SpyConns[b] = b.Activated:Connect(function()
-        if not SpyOn then return end
-        local txt = b:IsA("TextButton") and b.Text or ""
-        local item = itemNameFor(b)
-        lastClick = { t = os.clock(), item = item, name = item .. (txt ~= "" and (" - " .. txt) or "") }
-        pcall(recordButton, b)
-    end)
-end
-
-local function startSpy()
-    local gui = playerGui()
-    if not gui then return end
-    SpyOn = true
-    if not installRemoteHook() then
-        Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_nohook"), ShowTime = 5 })
-    end
-    for _, d in ipairs(gui:GetDescendants()) do
-        if d:IsA("TextButton") or d:IsA("ImageButton") then hookButton(d) end
-    end
-    -- prompts (pick up food / serve / take order ...): a prompt trigger counts like a click
-    pcall(function()
-        SpyPrompt = game:GetService("ProximityPromptService").PromptTriggered:Connect(function(prompt, plr)
-            if not SpyOn or plr ~= LocalPlayer then return end
-            local label = (prompt.ActionText .. " " .. prompt.ObjectText):gsub("^%s+", ""):gsub("%s+$", "")
-            lastClick = { t = os.clock(), item = label, name = "Prompt: " .. label }
-            print("[Levian Hub] SPY prompt: " .. prompt:GetFullName() .. " | " .. label)
-            local path = prompt:GetFullName()
-            for _, e in ipairs(Recorded) do
-                if e.prompt and e.path == path then return end
-            end
-            table.insert(Recorded, {
-                name = "Prompt: " .. label, prompt = true, path = path,
-                info = string.format("Action='%s' Object='%s' HoldDuration=%s", prompt.ActionText, prompt.ObjectText, tostring(prompt.HoldDuration)),
-            })
-        end)
-    end)
-    SpyAdded = gui.DescendantAdded:Connect(function(d)
-        if d:IsA("TextButton") or d:IsA("ImageButton") then hookButton(d) end
-    end)
-    Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_on"), ShowTime = 4 })
-end
-
-local function stopSpy()
-    SpyOn = false
-    if SpyAdded then SpyAdded:Disconnect() SpyAdded = nil end
-    if SpyPrompt then SpyPrompt:Disconnect() SpyPrompt = nil end
-    for b, c in pairs(SpyConns) do pcall(function() c:Disconnect() end); SpyConns[b] = nil end
-    Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_off"), ShowTime = 2 })
 end
 
 -- buy the wanted kind of button on the page that is open right now
@@ -1742,21 +1524,6 @@ local function autoBuy()
         if ShopSelected[e.name] then
             picked = picked + 1
             if not buyItem(e, "Buy") then return end
-        end
-    end
-    -- other purchases copied with the spy (remote calls are replayed, buttons pressed)
-    for _, e in ipairs(Recorded) do
-        if not State.Buy then return end
-        if ShopSelected[e.name] and not e.prompt then
-            picked = picked + 1
-            setStatus(tr("buy_do", e.name))
-            if e.remote then
-                replayRemote(e)
-            else
-                local b = recordedButton(e)
-                if b then pressButton(b) end
-            end
-            task.wait(Config.BuyDelay)
         end
     end
     if picked == 0 then setStatus(tr("buy_sel_none")) end
@@ -2224,7 +1991,7 @@ Tools.CreateButton({ Title = tr("scan") }, function()
     for _, v in ipairs(workspace:GetDescendants()) do
         if v:IsA("ProximityPrompt") and not isOwnPrompt(v) then
             n = n + 1
-            print(string.format("[Levian Hub] Action='%s' Object='%s' Enabled=%s Path=%s",
+            rawPrint(string.format("[Levian Hub] Action='%s' Object='%s' Enabled=%s Path=%s",
                 v.ActionText, v.ObjectText, tostring(v.Enabled), v:GetFullName()))
         end
     end
@@ -2234,7 +2001,7 @@ Tools.CreateButton({ Title = tr("scan_shop") }, function()
     local n = 0
     for _, e in ipairs(shopEntries()) do
         n = n + 1
-        print(string.format("[Levian Hub] SHOP item='%s' button=%s", e.name, e.btn:GetFullName()))
+        rawPrint(string.format("[Levian Hub] SHOP item='%s' button=%s", e.name, e.btn:GetFullName()))
     end
     notify({ Title = tr("shop"), Desc = tr("items_found", n), ShowTime = 3 })
 end)
@@ -2274,29 +2041,6 @@ end)
 
 addToggle(ShopSec, "Buy", "autobuy", "autobuy_d", autoBuy)
 addToggle(ShopSec, "BuyAll", "buyall", "buyall_d", autoBuyAll)
-
-local SpySec = ShopPage.CreateSection({ Title = tr("spy_section") })
-SpySec.CreateToggle({ Title = tr("spy"), Desc = tr("spy_d"), Default = false }, function(on)
-    if on then startSpy() else stopSpy() end
-end)
-
-SpySec.CreateButton({ Title = tr("spy_copy") }, function()
-    local text = recordedText()
-    print(text)
-    if setclipboard then
-        setclipboard(text)
-        Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_copied", #Recorded), ShowTime = 3 })
-    else
-        Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_copy_fail"), ShowTime = 4 })
-    end
-end)
-
-SpySec.CreateButton({ Title = tr("spy_clear") }, function()
-    Recorded = {}
-    ShopSelected = {}
-    refreshDropdown(ShopDD, allItemNames())
-    Library.CreateNoti({ Title = tr("shop"), Desc = tr("spy_cleared"), ShowTime = 2 })
-end)
 
 -- ===== Furniture shop =====
 local FurnPage = Main.CreatePage({ Title = tr("furn") })
