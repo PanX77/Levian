@@ -10,8 +10,8 @@ local LocalPlayer = Players.LocalPlayer
 
 --==================== CONFIG ====================
 local Config = {
-    DiscordLink = "https://discord.gg/ISI_LINK_DISCORD_KAMU",
-    Language = "en", -- "en" (default) or "id"
+    DiscordLink = "https://discord.gg/Mc2YpMT2cF",
+    Language = "en",
 
     -- prompt text (ActionText / ObjectText), case-insensitive
     TakeOrder = { "take order" },
@@ -23,6 +23,8 @@ local Config = {
     -- "Silog" matches HungSilog / HotSilog / BangSilog, "Tocilog" is spelled differently (no "silog" inside), "Lugaw" matches LugawPlain / LugawGoto, ...
     -- food slots (Workspace.<Restaurant>.Serve.<n>) that are traps: pressing them gets you kicked for "unusual movement"
     TrapSlots = { ["13"] = true },
+    AntiAFK = true,        -- stops the idle kick (20 min)
+    AnyCooked = true,      -- true = every prompt under Serve.<n>.Cooked_* counts as food (names no longer matter)
     Food = { "Lugaw", "Silog", "Tocilog", "Lutong", "Pasta", "Prito", "Gulay", "Seafood" },
 
     -- Prompts containing these words are always ignored (buy prompts, trap prompts)
@@ -71,72 +73,85 @@ local Config = {
         { "Chicken", "1kg Chicken" }, { "Beef", "1kg Beef" }, { "Pork", "1kg Pork" }, { "Bangus", "1kg Bangus" }, -- (*)
     },
 
-    -- BuyFurniture:InvokeServer(category, sub, name, price)  (from the spy log)
-    FurnRemote = { "Remotes", "ShopRemotes", "BuyFurniture" },
+    -- Furniture shop = GUI.Frames.Stock. Items have limited STOCK (restock about every 2 minutes), so the script
+    -- presses the game's own Cash button of every item that still has stock.
+    -- { tab frame (SideButtons.Furnitures.Scrolling.<tab>), item frame name (Stock.Scrolling.<name>), price }
+    FurnBuyAllTiles = false,  -- Buy All skips the 500000 tiles unless this is true (Tile0 = "Remove" is never bought)
     FurnItems = {
-        { "Dining", "Tables", "WoodPlank", 124 },
-        { "Dining", "Tables", "Wooden", 362 },
-        { "Dining", "Tables", "RedWoodTable", 418 },
-        { "Dining", "Tables", "MonoblockTable", 731 },
-        { "Dining", "Tables", "ElegantWoodTable", 2859 },
-        { "Dining", "Tables", "ParsonsTable", 4983 },
-        { "Dining", "Tables", "SlatBackTable", 6797 },
-        { "Dining", "Chairs", "Wooden", 365 },
-        { "Dining", "Chairs", "RedWoodChair", 415 },
-        { "Dining", "Chairs", "MonoblockChair", 735 },
-        { "Dining", "Chairs", "ElegantWoodChair", 2855 },
-        { "Dining", "Chairs", "ParsonsChair", 4985 },
-        { "Kitchen", "Stoves", "StandardStove", 2198 },
-        { "Dining", "Paints", "Red", 250 },
-        { "Dining", "Paints", "Yellow", 250 },
-        { "Dining", "Paints", "Pink", 250 },
-        { "Dining", "Paints", "Green", 250 },
-        { "Dining", "Paints", "Brown", 250 },
-        { "Dining", "Paints", "PastelOrange", 250 },
-        { "Dining", "Paints", "PastelViolet", 250 },
-        { "Dining", "Paints", "PastelBrown", 250 },
-        { "Dining", "Paints", "Gray", 250 },
-        { "Dining", "Paints", "CarnationPink", 250 },
-        { "Dining", "Paints", "NeonOrange", 250 },
-        { "Dining", "Paints", "DeepOrange", 250 },
-        { "Dining", "Paints", "LimeGreen", 250 },
-        { "Dining", "Paints", "Maroon", 250 },
-        { "Dining", "Materials", "Cement", 1000 },
-        { "Dining", "Materials", "WoodPlank", 2000 },
-        { "Dining", "Materials", "Brick", 3000 },
-        { "Dining", "Materials", "Ceramic", 5000 },
-        { "Dining", "Materials", "Marble", 5000 },
-        { "Dining", "Materials", "Pebble", 5000 },
-        { "Dining", "Materials", "Cobblestone", 5000 },
-        { "Dining", "Tiles", "Tile1", 500000 },
-        { "Dining", "Tiles", "Tile2", 500000 },
-        { "Dining", "Tiles", "Tile3", 500000 },
-        { "Dining", "Tiles", "Tile4", 500000 },
-        { "Dining", "Tiles", "Tile5", 500000 },
-        { "Dining", "Tiles", "Tile7", 500000 },
-        { "Dining", "Tiles", "Tile8", 500000 },
-        { "Dining", "Tiles", "Tile9", 500000 },
-        { "Dining", "Tiles", "Tile12", 500000 },
-        { "Dining", "Tiles", "Tile13", 500000 },
-        { "Dining", "Tiles", "Tile15", 500000 },
-        { "Dining", "Tiles", "Tile16", 500000 },
-        { "Dining", "Tiles", "Tile17", 500000 },
-        { "Dining", "Tiles", "Tile20", 500000 },
-        { "Dining", "Tiles", "Tile23", 500000 },
-        { "Dining", "Tiles", "Tile25", 500000 },
-        { "Dining", "Tiles", "Tile27", 500000 },
-        { "Dining", "Tiles", "Tile28", 500000 },
-        { "Dining", "Tiles", "Tile29", 500000 },
-        { "Dining", "Tiles", "Tile30", 500000 },
-        { "Dining", "Tiles", "Tile31", 500000 },
-        { "Dining", "Tiles", "Tile34", 500000 },
-        { "Dining", "Tiles", "Tile35", 500000 },
-        { "Dining", "Tiles", "Tile36", 500000 },
-        { "Dining", "Tiles", "Tile37", 500000 },
-        { "Dining", "Tiles", "Tile38", 500000 },
-        { "Dining", "Tiles", "Tile39", 500000 },
-        { "Dining", "Tiles", "Tile41", 500000 },
-        { "Dining", "Tiles", "Tile42", 500000 },
+        { "Tables", "WoodPlank", 124 },
+        { "Tables", "Wooden", 362 },
+        { "Tables", "RedWoodTable", 418 },
+        { "Tables", "MonoblockTable", 731 },
+        { "Tables", "ElegantWoodTable", 2859 },
+        { "Tables", "ParsonsTable", 4983 },
+        { "Tables", "SlatBackTable", 6797 },
+        { "Tables", "ButterflyTablePink", 416541 },
+        { "Chairs", "WoodPlank", 130 },
+        { "Chairs", "Wooden", 365 },
+        { "Chairs", "RedWoodChair", 415 },
+        { "Chairs", "MonoblockChair", 735 },
+        { "Chairs", "ElegantWoodChair", 2855 },
+        { "Chairs", "ParsonsChair", 4985 },
+        { "Stove", "BasicStove", 326 },
+        { "Stove", "StandardStove", 2198 },
+        { "Stove", "DeluxeStove", 5526 },
+        { "Stove", "CoilStove", 15636 },
+        { "Stove", "GasRange", 138456 },
+        { "Paint", "Maroon", 250 },
+        { "Paint", "LimeGreen", 250 },
+        { "Paint", "DeepOrange", 250 },
+        { "Paint", "CarnationPink", 250 },
+        { "Paint", "Gray", 250 },
+        { "Paint", "PastelViolet", 250 },
+        { "Paint", "PastelLightBlue", 250 },
+        { "Paint", "PastelBlueGreen", 250 },
+        { "Paint", "PastelOrange", 250 },
+        { "Paint", "Black", 250 },
+        { "Paint", "Green", 250 },
+        { "Paint", "Purple", 250 },
+        { "Paint", "Pink", 250 },
+        { "Paint", "Yellow", 250 },
+        { "Paint", "Blue", 250 },
+        { "Paint", "Red", 250 },
+        { "Paint", "Brown", 250 },
+        { "Paint", "PastelBrown", 250 },
+        { "Paint", "NeonOrange", 250 },
+        { "Materials", "Concrete", 1000 },
+        { "Materials", "Cement", 1000 },
+        { "Materials", "Wood", 1500 },
+        { "Materials", "Brick", 3000 },
+        { "Materials", "Ceramic", 5000 },
+        { "Materials", "Pebble", 5000 },
+        { "Materials", "Cobblestone", 5000 },
+        { "Materials", "Grass", 5000 },
+        { "Tiles", "Tile1", 500000 },
+        { "Tiles", "Tile2", 500000 },
+        { "Tiles", "Tile5", 500000 },
+        { "Tiles", "Tile6", 500000 },
+        { "Tiles", "Tile7", 500000 },
+        { "Tiles", "Tile8", 500000 },
+        { "Tiles", "Tile11", 500000 },
+        { "Tiles", "Tile12", 500000 },
+        { "Tiles", "Tile14", 500000 },
+        { "Tiles", "Tile16", 500000 },
+        { "Tiles", "Tile17", 500000 },
+        { "Tiles", "Tile18", 500000 },
+        { "Tiles", "Tile19", 500000 },
+        { "Tiles", "Tile20", 500000 },
+        { "Tiles", "Tile23", 500000 },
+        { "Tiles", "Tile25", 500000 },
+        { "Tiles", "Tile26", 500000 },
+        { "Tiles", "Tile27", 500000 },
+        { "Tiles", "Tile28", 500000 },
+        { "Tiles", "Tile31", 500000 },
+        { "Tiles", "Tile32", 500000 },
+        { "Tiles", "Tile33", 500000 },
+        { "Tiles", "Tile34", 500000 },
+        { "Tiles", "Tile35", 500000 },
+        { "Tiles", "Tile36", 500000 },
+        { "Tiles", "Tile38", 500000 },
+        { "Tiles", "Tile40", 500000 },
+        { "Tiles", "Tile42", 500000 },
     },
 
     -- Auto Stop Thief: hit customers who run off without paying
@@ -198,7 +213,7 @@ local Strings = {
         thief = "Auto Stop Thief", thief_d = "Hits customers who run off without paying (Pan / Spatula)",
         thief_notool = "No Pan or Spatula in your inventory", thief_chase = "Thief: hitting the customer", thief_done = "Thief: done",
         furn = "Furniture", furn_pick = "Furniture to buy", furn_amount = "Amount per item", furn_buy = "Buy Selected", furn_tables = "Buy All Tables", furn_chairs = "Buy All Chairs",
-        furn_done = "Furniture purchase finished", furn_none = "Furniture: select items first", st_g_back = "Returning to the restaurant",
+        furn_done = "Furniture purchase finished", furn_none = "Furniture: select items first", furn_sec = "Shop Furniture", furn_ab = "Auto Buy", furn_ab_d = "Buys only the selected furniture", furn_all = "Buy All", furn_all_d = "Buys every furniture item that has stock (tiles skipped)", st_g_back = "Returning to the restaurant",
         loaded = "Script loaded",
         st_rest = "Restaurant detected: %s", st_rest_none = "Restaurant not found. Stand inside your restaurant and turn it on again",
         st_skip = "SKIPPED (too far, %d studs): %s", st_walk = "walking to: %s",
@@ -248,7 +263,7 @@ local Strings = {
         thief = "Auto Stop Thief", thief_d = "Memukul pelanggan yang kabur tanpa bayar (Pan / Spatula)",
         thief_notool = "Pan atau Spatula tidak ada di inventory", thief_chase = "Thief: memukul pelanggan", thief_done = "Thief: selesai",
         furn = "Furnitur", furn_pick = "Furnitur yang dibeli", furn_amount = "Jumlah per item", furn_buy = "Beli yang Dipilih", furn_tables = "Beli Semua Meja", furn_chairs = "Beli Semua Kursi",
-        furn_done = "Pembelian furnitur selesai", furn_none = "Furnitur: pilih item dulu", st_g_back = "Kembali ke toko",
+        furn_done = "Pembelian furnitur selesai", furn_none = "Furnitur: pilih item dulu", furn_sec = "Shop Furniture", furn_ab = "Auto Buy", furn_ab_d = "Hanya membeli furnitur yang dipilih", furn_all = "Buy All", furn_all_d = "Membeli semua furnitur yang ada stoknya (tile dilewati)", st_g_back = "Kembali ke toko",
         loaded = "Script dimuat",
         st_rest = "Restoran terdeteksi: %s", st_rest_none = "Restoran tidak ditemukan. Berdirilah di dalam restoranmu lalu nyalakan lagi",
         st_skip = "DILEWATI (terlalu jauh, %d studs): %s", st_walk = "jalan ke: %s",
@@ -277,7 +292,7 @@ end
 
 --------------------------- state ---------------------------
 local Target = LocalPlayer -- selected player (default: yourself)
-local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Buy", "BuyAll", "Thief" }
+local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Buy", "BuyAll", "FurnBuy", "FurnBuyAll", "Thief" }
 local State, Run, Active = {}, {}, {}
 for _, k in ipairs(Keys) do State[k] = false; Run[k] = 0; Active[k] = false end
 local Toggles = {}
@@ -997,11 +1012,11 @@ local function clickAssignButton()
 end
 
 --------------------------- loops ---------------------------
-local NoLock = { Garbage = true, Buy = true, BuyAll = true, Thief = true } -- these manage their own locking / do not move
+local NoLock = { Garbage = true, Buy = true, BuyAll = true, FurnBuy = true, FurnBuyAll = true, Thief = true } -- these manage their own locking / do not move
 
 -- while a garbage bag is in hand, only Garbage (and non-moving Buy) may run
 local function carryBlocks(key)
-    return GarbageCarry and key ~= "Garbage" and key ~= "Buy" and key ~= "BuyAll"
+    return GarbageCarry and key ~= "Garbage" and key ~= "Buy" and key ~= "BuyAll" and key ~= "FurnBuy" and key ~= "FurnBuyAll"
 end
 
 local LeaveKeys = { CleanUp = true, Garbage = true, Event = true, Gift = true, Thief = true }
@@ -1105,7 +1120,7 @@ end
 local function autoServe()
     local foods = {}
     for _, p in ipairs(allPrompts()) do
-        if tableOf(p) and not isServePrompt(p) and isFoodName(p.ActionText) and isRealFood(p) then
+        if tableOf(p) and not isServePrompt(p) and (Config.AnyCooked or isFoodName(p.ActionText)) and isRealFood(p) then
             table.insert(foods, p)
         end
     end
@@ -1537,69 +1552,122 @@ local function autoBuyAll()
 end
 
 ---------------------------- Furniture shop ----------------------------
-local FurnList, FurnByLabel = {}, {}
-local FurnTag = { Tables = "Table", Chairs = "Chair", Stoves = "Stove", Paints = "Paint", Materials = "Material", Tiles = "Tile" }
+-- GUI driven: open the tab, find the item frame, read "Stock: N", press the game's own Cash button.
+local FurnList, FurnByLabel, FurnEntries = {}, {}, {}
+local FurnTag = { Tables = "Table", Chairs = "Chair", Stove = "Stove", Paint = "Paint", Materials = "Material", Tiles = "Tile" }
+local FurnTabOrder = { "Tables", "Chairs", "Stove", "Paint", "Materials", "Tiles" }
 for _, it in ipairs(Config.FurnItems) do
-    local e = { cat = it[1], sub = it[2], name = it[3], price = it[4] }
-    e.label = string.format("%s: %s (%d)", FurnTag[e.sub] or e.sub, e.name, e.price)
+    local e = { tab = it[1], name = it[2], price = it[3] }
+    e.label = string.format("%s: %s (%d)", FurnTag[e.tab] or e.tab, e.name, e.price)
     FurnList[#FurnList + 1] = e.label
     FurnByLabel[e.label] = e
+    FurnEntries[#FurnEntries + 1] = e
 end
 
-local FurnSelected, FurnAmount, FurnBusy = {}, 1, false
-local furnRemote
-local function getFurnRemote()
-    if furnRemote and furnRemote.Parent then return furnRemote end
-    local cur = game:GetService("ReplicatedStorage")
-    for _, n in ipairs(Config.FurnRemote) do cur = cur and cur:FindFirstChild(n) end
-    furnRemote = cur
-    return furnRemote
+local FurnSelected, FurnAmount = {}, 1
+local furnSkip = {} -- label -> os.clock() until which the item is skipped (empty / not found / no money)
+
+local function guiPath(root, ...)
+    local cur = root
+    for _, n in ipairs({ ... }) do cur = cur and cur:FindFirstChild(n) end
+    return cur
 end
 
-local function buyFurniture(e)
-    local r = getFurnRemote()
-    if not r then
-        setStatus(tr("buy_noremote"))
-        return false
+local function furnStockFrame()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    return guiPath(pg, "GUI", "Frames", "Stock")
+end
+
+local function furnOpenTab(tab)
+    local b = guiPath(furnStockFrame(), "SideButtons", "Furnitures", "Scrolling", tab, "Buttons", "Button")
+    if not b then return false end
+    pressButton(b)
+    task.wait(0.45)
+    return true
+end
+
+local function furnFindItem(name)
+    local sc = guiPath(furnStockFrame(), "Scrolling")
+    if not sc then return nil end
+    for _, c in ipairs(sc:GetChildren()) do
+        if c.Name == name and (not c:IsA("GuiObject") or c.Visible) then return c end
     end
-    setStatus(tr("buy_do", e.label))
-    local ok, res = pcall(function() return r:InvokeServer(e.cat, e.sub, e.name, e.price) end)
-    print(string.format("[Levian Hub] furniture %s/%s/%s -> ok=%s result=%s", e.cat, e.sub, e.name, tostring(ok), tostring(res)))
-    task.wait(Config.BuyDelay)
-    return not stopNoticeShown() -- stops when a "not enough money" notice appears
+    return nil
 end
 
-local function buyFurnList(list)
-    if FurnBusy then return end
-    if #list == 0 then
-        notify({ Title = tr("furn"), Desc = tr("furn_none"), ShowTime = 3 })
-        return
-    end
-    FurnBusy = true
-    snapshotStopText()
-    task.spawn(function()
-        local stopped = false
-        for _, e in ipairs(list) do
-            for _ = 1, FurnAmount do
-                if not buyFurniture(e) then stopped = true break end
-            end
-            if stopped then break end
+local function furnStock(item)
+    for _, d in ipairs(item:GetDescendants()) do
+        if d:IsA("TextLabel") or d:IsA("TextButton") then
+            local n = string.match(d.Text or "", "[Ss]tock%s*:%s*(%d+)")
+            if n then return tonumber(n) end
         end
-        FurnBusy = false
-        notify({ Title = tr("furn"), Desc = stopped and tr("buy_nomoney") or tr("furn_done"), ShowTime = 4 })
-    end)
+    end
+    return nil
 end
 
-local function furnBySub(sub)
+-- returns "ok" | "empty" | "missing" | "money" | "stop"
+local function furnBuyEntry(e, key)
+    local item = furnFindItem(e.name)
+    local btn = item and guiPath(item, "Buttons", "Cash")
+    if not btn then return "missing" end
+    local stock = furnStock(item)
+    if stock and stock <= 0 then return "empty" end
+    local times = FurnAmount
+    if stock then times = math.min(times, stock) end
+    for _ = 1, times do
+        if not State[key] then return "stop" end
+        setStatus(tr("buy_do", e.label))
+        snapshotStopText()
+        pressButton(btn)
+        task.wait(Config.BuyDelay)
+        if stopNoticeShown() then return "money" end
+    end
+    return "ok"
+end
+
+local function furnRun(list, key)
+    local byTab = {}
+    for _, e in ipairs(list) do
+        if (furnSkip[e.label] or 0) < os.clock() then
+            byTab[e.tab] = byTab[e.tab] or {}
+            table.insert(byTab[e.tab], e)
+        end
+    end
+    for _, tab in ipairs(FurnTabOrder) do
+        local group = byTab[tab]
+        if group then
+            if not State[key] then return end
+            if not furnOpenTab(tab) then
+                setStatus(tr("buy_noremote"))
+                for _, e in ipairs(group) do furnSkip[e.label] = os.clock() + 15 end
+            else
+                for _, e in ipairs(group) do
+                    if not State[key] then return end
+                    local r = furnBuyEntry(e, key)
+                    if r == "empty" or r == "missing" then furnSkip[e.label] = os.clock() + 20
+                    elseif r == "money" then furnSkip[e.label] = os.clock() + 10
+                    elseif r == "stop" then return end
+                end
+            end
+        end
+    end
+end
+
+local function autoFurnBuy()
     local l = {}
-    for _, it in ipairs(Config.FurnItems) do
-        if it[2] == sub then
-            for _, e in pairs(FurnByLabel) do
-                if e.sub == sub and e.name == it[3] then l[#l + 1] = e break end
-            end
-        end
+    for _, e in ipairs(FurnEntries) do
+        if FurnSelected[e.label] then l[#l + 1] = e end
     end
-    return l
+    if #l == 0 then setStatus(tr("furn_none")) return end
+    furnRun(l, "FurnBuy")
+end
+
+local function autoFurnBuyAll()
+    local l = {}
+    for _, e in ipairs(FurnEntries) do
+        if e.name ~= "Tile0" and (e.tab ~= "Tiles" or Config.FurnBuyAllTiles) then l[#l + 1] = e end
+    end
+    furnRun(l, "FurnBuyAll")
 end
 
 ---------------------------- Stop Thief ----------------------------
@@ -1784,7 +1852,7 @@ local function setFeature(key, bodyFn, on)
     State[key] = on
     if on then
         if key == "Take" then lastTake = 0 end
-        if key == "Event" or key == "Buy" or key == "BuyAll" then snapshotStopText() end
+        if key == "Event" or key == "Buy" or key == "BuyAll" or key == "FurnBuy" or key == "FurnBuyAll" then snapshotStopText() end
         if didReport[key] then
             local r = restaurantOf(Target)
             if r then
@@ -2042,9 +2110,8 @@ end)
 addToggle(ShopSec, "Buy", "autobuy", "autobuy_d", autoBuy)
 addToggle(ShopSec, "BuyAll", "buyall", "buyall_d", autoBuyAll)
 
--- ===== Furniture shop =====
-local FurnPage = Main.CreatePage({ Title = tr("furn") })
-local FurnSec = FurnPage.CreateSection({ Title = tr("furn") })
+-- ===== Shop Furniture (own group on the Shop page, under Shop Items) =====
+local FurnSec = ShopPage.CreateSection({ Title = tr("furn_sec") })
 
 FurnSec.CreateDropdown({
     Title = tr("furn_pick"),
@@ -2067,14 +2134,20 @@ FurnSec.CreateSlider({ Title = tr("furn_amount"), Min = 1, Max = 10, Default = 1
     FurnAmount = math.max(1, math.floor(tonumber(v) or 1))
 end)
 
-FurnSec.CreateButton({ Title = tr("furn_buy") }, function()
-    local l = {}
-    for _, label in ipairs(FurnList) do
-        if FurnSelected[label] then l[#l + 1] = FurnByLabel[label] end
-    end
-    buyFurnList(l)
-end)
-FurnSec.CreateButton({ Title = tr("furn_tables") }, function() buyFurnList(furnBySub("Tables")) end)
-FurnSec.CreateButton({ Title = tr("furn_chairs") }, function() buyFurnList(furnBySub("Chairs")) end)
+addToggle(FurnSec, "FurnBuy", "furn_ab", "furn_ab_d", autoFurnBuy)
+addToggle(FurnSec, "FurnBuyAll", "furn_all", "furn_all_d", autoFurnBuyAll)
+
+-- ===== Anti AFK =====
+if Config.AntiAFK then
+    pcall(function()
+        local VU = game:GetService("VirtualUser")
+        LocalPlayer.Idled:Connect(function()
+            pcall(function()
+                VU:CaptureController()
+                VU:ClickButton2(Vector2.new(0, 0))
+            end)
+        end)
+    end)
+end
 
 notify({ Title = "Levian Hub", Desc = tr("loaded"), ShowTime = 3 })
