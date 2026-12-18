@@ -10,7 +10,7 @@ local LocalPlayer = Players.LocalPlayer
 
 --==================== CONFIG ====================
 local Config = {
-    DiscordLink = "https://discord.gg/ISI_LINK_DISCORD_KAMU",
+    DiscordLink = "https://discord.gg/Mc2YpMT2cF",
     Language = "en", -- "en" (default) or "id"
 
     -- prompt text (ActionText / ObjectText), case-insensitive
