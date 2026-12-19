@@ -24,7 +24,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
     local zerohub = {
-        Version = "2.0.0",
+        Version = "2.0.2",
         Title = "Levian Hub",
         ConfigFolder = "Levian Hub/rivals_configs",
         Connections = {},
@@ -706,50 +706,6 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         return nil
     end
 
-    -- laporan untuk tombol Scan: daftar NPC yang lolos dan yang dilewati (beserta alasannya)
-    -- atribut tim milik kita sendiri (Player dan karakter), untuk memeriksa apakah cocok dengan atribut bot
-    function NPC.myTeamInfo()
-        local lChar = getChar(LocalPlayer)
-        local t = {}
-        for _, key in ipairs(NPC.TeamKeys) do
-            local pv = LocalPlayer:GetAttribute(key)
-            local cv = lChar and lChar:GetAttribute(key)
-            if pv ~= nil then
-                t[#t + 1] = "Player." .. key .. "=" .. tostring(pv)
-            end
-            if cv ~= nil then
-                t[#t + 1] = "Char." .. key .. "=" .. tostring(cv)
-            end
-        end
-        return #t > 0 and table.concat(t, ", ") or "(tidak ada atribut tim)"
-    end
-
-    function NPC.report()
-        local found, skipped = {}, {}
-        for _, d in ipairs(Workspace:GetDescendants()) do
-            local model = d.Parent
-            if d:IsA("Humanoid") and model and model:IsA("Model") then
-                local ok, why = NPC.eligible(model)
-                local attrs = {}
-                for k, v in pairs(model:GetAttributes()) do
-                    attrs[#attrs + 1] = tostring(k) .. "=" .. tostring(v)
-                end
-                table.sort(attrs)
-                local team = ""
-                if ok then
-                    team = NPC.isTeammate({ Character = model }) and " | team=ALLY" or " | team=enemy"
-                end
-                local line = string.format("%s | hp=%s/%s%s%s", model:GetFullName(), tostring(d.Health), tostring(d.MaxHealth), team,
-                    #attrs > 0 and (" | " .. table.concat(attrs, ", ")) or "")
-                if ok then
-                    found[#found + 1] = line
-                elseif why ~= "player character" and why ~= "own character" then
-                    skipped[#skipped + 1] = "(" .. tostring(why) .. ") " .. line
-                end
-            end
-        end
-        return found, skipped, NPC.myTeamInfo()
-    end
     -- [NPC-END]
 
     local function isTeammate(player)
@@ -1545,7 +1501,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         Callback = function()
             local fps = math.floor(Workspace:GetRealPhysicsFPS())
             local players = #Players:GetPlayers()
-            StatsCard:SetDesc(string.format("Players: %d/%d  |  FPS: %d  |  UniverseId: %d", players, Players.MaxPlayers, fps))
+            StatsCard:SetDesc(string.format("Players: %d/%d  |  FPS: %d  |  UniverseId: %d", players, Players.MaxPlayers, fps, game.GameId))
         end
     })
 
@@ -1588,24 +1544,6 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         Title = "Target NPC / Bot",
         Desc = "Include bots in aim, ESP, hitbox",
         Value = false,
-    })
-
-    Tabs.Combat:Button({
-        Title = "Scan NPC (console)",
-        Callback = function()
-            task.spawn(function()
-                local found, skipped, me = NPC.report()
-                print(string.format("[Levian] NPC scan: %d NPC, %d skipped", #found, #skipped))
-                print("[me] " .. me)
-                for _, l in ipairs(found) do
-                    print("[NPC] " .. l)
-                end
-                for _, l in ipairs(skipped) do
-                    print("[skip] " .. l)
-                end
-                notify("NPC Scan", #found .. " NPC found (see console)")
-            end)
-        end
     })
 
     --==Aimbot==--
