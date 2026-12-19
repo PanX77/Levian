@@ -1,4 +1,4 @@
-local UI_URL = "https://levianstore.my.id/LevianUI.lua"
+local UI_URL = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
 
 local Library = loadstring(game:HttpGet(UI_URL))()
 local env = getgenv()

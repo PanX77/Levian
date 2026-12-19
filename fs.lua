@@ -135,7 +135,7 @@ end
 ---------------------------------------------------------------- UI library
 local function loadUI()
 	local urls = {
-		"https://levianstore.my.id/LevianUI.lua",
+		"https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua",
 	}
 	for _, u in ipairs(urls) do
 		local ok, lib = pcall(function()
@@ -3275,7 +3275,7 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------- auto execute (re-run after teleport)
-local LOADER_URL = "https://levianstore.my.id/loader.lua"
+local LOADER_URL = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/loader.lua"
 local LINK = "https://discord.gg/Mc2YpMT2cF"
 
 local function queueReload()

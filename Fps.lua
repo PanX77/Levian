@@ -227,7 +227,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     ----------------------------------------------------------------------
     -- LevianUI
     ----------------------------------------------------------------------
-    local LEVIANUI_URL = "https://levianstore.my.id/LevianUI.lua" -- ganti jika lokasi library berbeda
+    local LEVIANUI_URL = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua" -- ganti jika lokasi library berbeda
 
     local LevianUI = (function()
         local src = universalHttpGet(LEVIANUI_URL)
@@ -2174,7 +2174,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local SESSION_DIR = "Levian Hub"
     local SESSION_FILE = SESSION_DIR .. "/rivals_session.json"
     local canSessionFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-    local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://levianstore.my.id/Fps.lua"))()' -- ganti jika URL script berbeda
+    local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/Fps.lua"))()' -- ganti jika URL script berbeda
     local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
     local autoExecQueued = false
 

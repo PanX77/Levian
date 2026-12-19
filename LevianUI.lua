@@ -16,7 +16,7 @@ local Theme = {
 }
 
 Library.GuiName = "Levian Hub GUI"
-Library.LogoUrl = "https://levianstore.my.id/levian_logo.png"
+Library.LogoUrl = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/levian_logo.png"
 
 local function new(class, props, parent)
 	local o = Instance.new(class)

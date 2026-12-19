@@ -1,7 +1,7 @@
 -- I making script for fun, Respect me Dont steal it😄
 -- discord.gg/Mc2YpMT2cF
 
-local base = "https://levianstore.my.id/"
+local base = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/"
 local games = {
 	[2753915549] = "bf.lua", -- Blox Fruits Sea 1
 	[4442272183] = "bf.lua", -- Sea 2
@@ -46,6 +46,7 @@ local games = {
 	[123516946198836] = "GTD.lua", -- Garden Tower Defense game
 	[116497287371701] = "Karinderya.lua", -- Karinderya
 	[142823291] = "MM2.lua", -- Murder Mystery 2
+	[205224386] = "HideSeek.lua", -- Hide and Seek Extreme
 }
 
 

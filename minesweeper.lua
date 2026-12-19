@@ -1,7 +1,7 @@
 local UI
 do
 	local ok, res = pcall(function()
-		return loadstring(game:HttpGet("https://levianstore.my.id/LevianUI.lua"))()
+		return loadstring(game:HttpGet("https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"))()
 	end)
 	if ok and res then
 		UI = res

@@ -1755,8 +1755,7 @@ game:GetService("Players").LocalPlayer.Idled:connect(function()
 end)
 local A
 for _, u in ipairs({
-	"https://levianstore.my.id/LevianUI.lua",
-	"https://levianstore.my.id/BananaUI.lua", -- old file name, fallback until LevianUI.lua is uploaded
+	"https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua",
 	"https://raw.githubusercontent.com/PanX77/Bananaui/fe48e1c715ab1cf54a5c15b61d4f3c32070b5de3/BananaUI.lua",
 }) do
 	local ok, lib = pcall(function()

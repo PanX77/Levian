@@ -10,7 +10,7 @@
 	- Tombol "Diagnostik" menampilkan info executor/tombol/remote langsung di layar.
 ]]
 
-local BASE = "https://levianstore.my.id/"
+local BASE = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/"
 local UI_FILE = "LevianUI.lua"
 
 ---------------------------------------------------------------- CONFIG
