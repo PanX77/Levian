@@ -165,7 +165,7 @@ local Config = {
     ReturnHop = 0,        -- 0 = one teleport; e.g. 60 = go back in hops of 60 studs
     ReturnHopWait = 0.35, -- seconds between hops
     -- movement log (saved in the executor's workspace folder) to find what triggers "unusual movement"
-    MoveLog = true,
+    MoveLog = false,       -- true = write LevianHub_MovementLog.txt (debug only)
     MoveLogFile = "LevianHub_MovementLog.txt",
     MoveWarnDist = 100,   -- mark a single move above this many studs as [FAR]
     MoveWarnSpeed = 150,  -- mark moves faster than this (studs/second) as [FAST]
@@ -364,7 +364,12 @@ local function tpCF(cf, why)
     return true
 end
 
-if Config.MoveLog and writefile then pcall(writefile, Config.MoveLogFile, "") end
+if Config.MoveLog and writefile then
+    pcall(writefile, Config.MoveLogFile, "")
+elseif delfile and isfile then
+    -- logging is off: remove the old log file left from earlier runs
+    pcall(function() if isfile(Config.MoveLogFile) then delfile(Config.MoveLogFile) end end)
+end
 logLine(string.format("SESSION PlaceId=%s JobId=%s user=%s MoveMode=%s MaxTeleport=%s Radius=%s", tostring(game.PlaceId), tostring(game.JobId),
     LocalPlayer.Name, tostring(Config.MoveMode), tostring(Config.MaxTeleport), tostring(Config.Radius)), true)
 
