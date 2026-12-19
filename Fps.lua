@@ -24,7 +24,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
     local zerohub = {
-        Version = "1.0.1",
+        Version = "2.0.0",
         Title = "Levian Hub",
         ConfigFolder = "Levian Hub/rivals_configs",
         Connections = {},
@@ -239,7 +239,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     local Window = LevianUI.CreateMain({
         Title = "Levian Hub",
-        Desc = " | All FPS",
+        Desc = " | All FPS V2",
     })
 
     local function notify(title, content, duration)
@@ -463,9 +463,301 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         return false
     end
 
+    -- [NPC-BEGIN]
+    --[[ ===== NPC / Bot targets (FpsV2) =====
+    NPC = Model berisi Humanoid yang bukan karakter Player. Tiap NPC dibungkus "proxy" (Character = model)
+    supaya getChar/getHRP/isAlive/isTeammate, aimbot, ESP, hitbox dan triggerbot bisa memakainya seperti
+    Player. Hanya aktif saat toggle "Target NPC / Bot" menyala. ]]
+    local NPC = {
+        SkipWords = { "viewmodel", "lobby", "shop" }, -- model di dalam folder bernama ini diabaikan
+        RefreshInterval = 0.25,
+        -- atribut tim yang dibaca untuk bot ("GamemodeTeam" = Red/Blue, dari hasil scan)
+        TeamKeys = { "GamemodeTeam", "TeamID", "TeamId", "Team", "DuelTeam", "TeamNumber", "SquadID", "SquadId" },
+        Proxies = setmetatable({}, { __mode = "k" }), -- [proxy] = true
+        Candidates = {}, -- [Model] = proxy (semua Humanoid non-player yang pernah terlihat)
+        Active = {}, -- [Model] = proxy (yang lolos filter saat ini)
+        List = {}, -- array dari Active
+        Watching = false,
+        LastRefresh = 0,
+        ScanToken = 0,
+        VisualCleanup = nil, -- diisi setelah cleanupPlayerVisuals dibuat
+        RestoreHitbox = nil, -- diisi setelah restorePartHitbox dibuat
+    }
+
+    function NPC.isNPC(t)
+        return NPC.Proxies[t] == true
+    end
+
+    function NPC.skippedByAncestor(model)
+        local inst = model.Parent
+        while inst and inst ~= Workspace and inst ~= game do
+            if Players:GetPlayerFromCharacter(inst) then
+                return true, "inside player character"
+            end
+            local n = string.lower(inst.Name)
+            for _, w in ipairs(NPC.SkipWords) do
+                if string.find(n, w, 1, true) then
+                    return true, "folder " .. inst.Name
+                end
+            end
+            inst = inst.Parent
+        end
+        return false
+    end
+
+    function NPC.eligible(model)
+        if not model or not model.Parent or not model:IsDescendantOf(Workspace) then
+            return false, "not in workspace"
+        end
+        local hum = model:FindFirstChildOfClass("Humanoid")
+        if not hum then
+            return false, "no humanoid"
+        end
+        local h, mh = hum.Health, hum.MaxHealth
+        if h ~= h or mh ~= mh or h == math.huge or mh == math.huge or mh > 100000 then
+            return false, "infinite health"
+        end
+        if Players:GetPlayerFromCharacter(model) then
+            return false, "player character"
+        end
+        local myChar = LocalPlayer.Character
+        if myChar and (model == myChar or model:IsDescendantOf(myChar)) then
+            return false, "own character"
+        end
+        local cam = Workspace.CurrentCamera
+        if cam and model:IsDescendantOf(cam) then
+            return false, "camera"
+        end
+        if string.find(string.lower(model.Name), "viewmodel", 1, true) then
+            return false, "viewmodel"
+        end
+        local skip, why = NPC.skippedByAncestor(model)
+        if skip then
+            return false, why
+        end
+        return true
+    end
+
+    function NPC.isTeammate(npc)
+        local model = npc.Character
+        if not model or not model.Parent then
+            return true
+        end
+        local lChar = getChar(LocalPlayer)
+        for _, key in ipairs(NPC.TeamKeys) do
+            local nTeam = model:GetAttribute(key)
+            local lTeam = LocalPlayer:GetAttribute(key) or (lChar and lChar:GetAttribute(key))
+            if isValidTeamValue(nTeam) and isValidTeamValue(lTeam) and nTeam == lTeam then
+                return true
+            end
+        end
+        local hrp = model:FindFirstChild("HumanoidRootPart")
+        local head = model:FindFirstChild("Head")
+        local tmLabel = (hrp and hrp:FindFirstChild("TeammateLabel"))
+            or model:FindFirstChild("TeammateLabel")
+            or (head and head:FindFirstChild("TeammateLabel"))
+        if tmLabel then
+            if tmLabel:IsA("BillboardGui") or tmLabel:IsA("SurfaceGui") or tmLabel:IsA("LayerCollector") then
+                if tmLabel.Enabled then
+                    return true
+                end
+            elseif tmLabel:IsA("GuiObject") then
+                if tmLabel.Visible then
+                    return true
+                end
+            else
+                return true
+            end
+        end
+        return false
+    end
+
+    function NPC.add(hum)
+        local model = hum.Parent
+        if model and model:IsA("Model") and not NPC.Candidates[model] then
+            local proxy = {
+                IsNPC = true,
+                Name = model.Name,
+                DisplayName = model.Name .. " [BOT]",
+                UserId = 0,
+                Character = model,
+            }
+            NPC.Proxies[proxy] = true
+            NPC.Candidates[model] = proxy
+        end
+    end
+
+    function NPC.drop(model, proxy)
+        NPC.Candidates[model] = nil
+        if NPC.VisualCleanup then
+            pcall(NPC.VisualCleanup, proxy)
+        end
+        NPC.Proxies[proxy] = nil
+    end
+
+    function NPC.refresh(force)
+        local now = os.clock()
+        if not force and (now - NPC.LastRefresh) < NPC.RefreshInterval then
+            return
+        end
+        NPC.LastRefresh = now
+        local list, active = {}, {}
+        for model, proxy in pairs(NPC.Candidates) do
+            if not model.Parent or not model:IsDescendantOf(Workspace) then
+                NPC.drop(model, proxy)
+            elseif NPC.eligible(model) then
+                list[#list + 1] = proxy
+                active[model] = proxy
+            elseif NPC.VisualCleanup then
+                pcall(NPC.VisualCleanup, proxy)
+            end
+        end
+        NPC.List, NPC.Active = list, active
+    end
+
+    function NPC.start()
+        NPC.Watching = true
+        NPC.ScanToken += 1
+        local token = NPC.ScanToken
+        zerohub.Connections.NPCWatch = Workspace.DescendantAdded:Connect(function(d)
+            if d:IsA("Humanoid") then
+                NPC.add(d)
+            end
+        end)
+        task.spawn(function()
+            local n = 0
+            for _, d in ipairs(Workspace:GetDescendants()) do
+                if token ~= NPC.ScanToken then
+                    return
+                end
+                if d:IsA("Humanoid") then
+                    NPC.add(d)
+                end
+                n += 1
+                if n % 3000 == 0 then
+                    task.wait()
+                end
+            end
+            NPC.LastRefresh = 0
+        end)
+    end
+
+    function NPC.stop()
+        NPC.ScanToken += 1
+        local conn = zerohub.Connections.NPCWatch
+        if conn then
+            pcall(function() conn:Disconnect() end)
+            zerohub.Connections.NPCWatch = nil
+        end
+        for model, proxy in pairs(NPC.Candidates) do
+            local hrp = getHRP(proxy)
+            if hrp and NPC.RestoreHitbox then
+                pcall(NPC.RestoreHitbox, hrp)
+            end
+            if NPC.VisualCleanup then
+                pcall(NPC.VisualCleanup, proxy)
+            end
+            NPC.Proxies[proxy] = nil
+            NPC.Candidates[model] = nil
+        end
+        NPC.List, NPC.Active = {}, {}
+        NPC.Watching = false
+    end
+
+    -- pengganti Players:GetPlayers(): pemain asli + NPC (kalau toggle menyala)
+    function NPC.targets()
+        local list = Players:GetPlayers()
+        if zerohub.Toggles.NPCTarget then
+            if not NPC.Watching then
+                NPC.start()
+            end
+            NPC.refresh()
+            for i = 1, #NPC.List do
+                list[#list + 1] = NPC.List[i]
+            end
+        elseif NPC.Watching then
+            NPC.stop()
+        end
+        return list
+    end
+
+    -- masih ada di map? (untuk sticky aim); pemain asli cukup dicek Parent-nya
+    function NPC.exists(t)
+        if NPC.isNPC(t) then
+            local c = t.Character
+            return c ~= nil and c.Parent ~= nil and NPC.Candidates[c] == t
+        end
+        return t.Parent == Players
+    end
+
+    -- cari NPC dari part yang kena raycast (naik lewat induknya)
+    function NPC.fromInstance(inst)
+        if not zerohub.Toggles.NPCTarget then
+            return nil
+        end
+        local m = inst
+        while m and m ~= Workspace do
+            local p = NPC.Active[m]
+            if p then
+                return p
+            end
+            m = m.Parent
+        end
+        return nil
+    end
+
+    -- laporan untuk tombol Scan: daftar NPC yang lolos dan yang dilewati (beserta alasannya)
+    -- atribut tim milik kita sendiri (Player dan karakter), untuk memeriksa apakah cocok dengan atribut bot
+    function NPC.myTeamInfo()
+        local lChar = getChar(LocalPlayer)
+        local t = {}
+        for _, key in ipairs(NPC.TeamKeys) do
+            local pv = LocalPlayer:GetAttribute(key)
+            local cv = lChar and lChar:GetAttribute(key)
+            if pv ~= nil then
+                t[#t + 1] = "Player." .. key .. "=" .. tostring(pv)
+            end
+            if cv ~= nil then
+                t[#t + 1] = "Char." .. key .. "=" .. tostring(cv)
+            end
+        end
+        return #t > 0 and table.concat(t, ", ") or "(tidak ada atribut tim)"
+    end
+
+    function NPC.report()
+        local found, skipped = {}, {}
+        for _, d in ipairs(Workspace:GetDescendants()) do
+            local model = d.Parent
+            if d:IsA("Humanoid") and model and model:IsA("Model") then
+                local ok, why = NPC.eligible(model)
+                local attrs = {}
+                for k, v in pairs(model:GetAttributes()) do
+                    attrs[#attrs + 1] = tostring(k) .. "=" .. tostring(v)
+                end
+                table.sort(attrs)
+                local team = ""
+                if ok then
+                    team = NPC.isTeammate({ Character = model }) and " | team=ALLY" or " | team=enemy"
+                end
+                local line = string.format("%s | hp=%s/%s%s%s", model:GetFullName(), tostring(d.Health), tostring(d.MaxHealth), team,
+                    #attrs > 0 and (" | " .. table.concat(attrs, ", ")) or "")
+                if ok then
+                    found[#found + 1] = line
+                elseif why ~= "player character" and why ~= "own character" then
+                    skipped[#skipped + 1] = "(" .. tostring(why) .. ") " .. line
+                end
+            end
+        end
+        return found, skipped, NPC.myTeamInfo()
+    end
+    -- [NPC-END]
+
     local function isTeammate(player)
         if not player or player == LocalPlayer then
             return true
+        end
+        if NPC.isNPC(player) then
+            return NPC.isTeammate(player)
         end
 
         local lChar = getChar(LocalPlayer)
@@ -707,7 +999,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         local maxFov = fovRadius or math.huge
 
         if useSticky and zerohub.Toggles.StickyAim and LockedTargetPlayer then
-            if LockedTargetPlayer.Parent == Players
+            if NPC.exists(LockedTargetPlayer)
                 and not isTeammate(LockedTargetPlayer)
                 and isAlive(LockedTargetPlayer)
                 and isWithinMaxDistance(LockedTargetPlayer)
@@ -737,7 +1029,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         local closestPart = nil
         local shortestDist = maxFov
 
-        for _, player in ipairs(Players:GetPlayers()) do
+        for _, player in ipairs(NPC.targets()) do
             if player ~= LocalPlayer and not isTeammate(player) and isAlive(player) and isWithinMaxDistance(player) then
                 local char = getChar(player)
                 local part = resolveTargetPart(char, partPref, refPoint, wallCheck)
@@ -885,11 +1177,14 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             local hitInst = hit.Instance
             local model = hitInst:FindFirstAncestorOfClass("Model")
             local plr = model and Players:GetPlayerFromCharacter(model)
+            if not plr then
+                plr = NPC.fromInstance(hitInst)
+            end
             if plr then
                 if plr ~= LocalPlayer and not isTeammate(plr) and isAlive(plr) then
                     return plr, hit.Position
                 else
-                    table.insert(ignoreList, model)
+                    table.insert(ignoreList, NPC.isNPC(plr) and plr.Character or model)
                 end
             elseif isIgnorableRayHit(hitInst) then
                 table.insert(ignoreList, hitInst)
@@ -1226,12 +1521,16 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
     })
 
-    registerToggle(Tabs.Dashboard, "MobileQuickBar", {
+    -- Floating Bar: callback dijalankan langsung (tidak lewat registerToggle) supaya tidak tertahan
+    -- oleh InitializingUI. Langkahnya sama dengan registerToggle di Rivals.lua, hanya untuk toggle ini.
+    zerohub.Controls.Toggle_MobileQuickBar = Tabs.Dashboard:Toggle({
         Title = "Floating Bar",
         Desc = "",
-        Value = IsMobile,
+        Value = zerohub.Toggles.MobileQuickBar == true,
         Callback = function(state)
+            zerohub.Toggles.MobileQuickBar = state
             MobileBar.Visible = state
+            refreshMobilePillColors()
         end
     })
 
@@ -1282,6 +1581,33 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             end)
         end
     })
+    --==NPC / Bot==--
+    Tabs.Combat:Section({ Title = "Targets" })
+
+    registerToggle(Tabs.Combat, "NPCTarget", {
+        Title = "Target NPC / Bot",
+        Desc = "Include bots in aim, ESP, hitbox",
+        Value = false,
+    })
+
+    Tabs.Combat:Button({
+        Title = "Scan NPC (console)",
+        Callback = function()
+            task.spawn(function()
+                local found, skipped, me = NPC.report()
+                print(string.format("[Levian] NPC scan: %d NPC, %d skipped", #found, #skipped))
+                print("[me] " .. me)
+                for _, l in ipairs(found) do
+                    print("[NPC] " .. l)
+                end
+                for _, l in ipairs(skipped) do
+                    print("[skip] " .. l)
+                end
+                notify("NPC Scan", #found .. " NPC found (see console)")
+            end)
+        end
+    })
+
     --==Aimbot==--
     Tabs.Combat:Section({ Title = "Precision Aimbot" })
 
@@ -1494,6 +1820,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
         OriginalHitboxes[hrp] = nil
     end
+    NPC.RestoreHitbox = restorePartHitbox
 
     local function updateEnemyHitboxes()
         if not zerohub.Toggles.HitboxExpander then
@@ -1503,7 +1830,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             return
         end
 
-        for _, p in ipairs(Players:GetPlayers()) do
+        for _, p in ipairs(NPC.targets()) do
             if p ~= LocalPlayer then
                 local hrp = getHRP(p)
                 if hrp then
@@ -1603,6 +1930,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     end
 
     zerohub.Connections.PlayerRemoving = Players.PlayerRemoving:Connect(cleanupPlayerVisuals)
+    NPC.VisualCleanup = cleanupPlayerVisuals
 
     local function syncPlayer3DESP(player)
         if player == LocalPlayer then return end
@@ -1721,7 +2049,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     end
 
     local function refreshAll3DESP()
-        for _, p in ipairs(Players:GetPlayers()) do
+        for _, p in ipairs(NPC.targets()) do
             syncPlayer3DESP(p)
         end
     end
@@ -2174,7 +2502,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local SESSION_DIR = "Levian Hub"
     local SESSION_FILE = SESSION_DIR .. "/rivals_session.json"
     local canSessionFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-    local AUTOEXEC_SOURCE = 'loadstring(game:HttpGet("https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/Fps.lua"))()' -- ganti jika URL script berbeda
+    local AUTOEXEC_SOURCE = 'local ok, src = pcall(game.HttpGet, game, "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/FpsV2.lua") local fn = ok and type(src) == "string" and loadstring(src) if fn then fn() else warn("[LevianHub] Auto Execute: gagal memuat FpsV2.lua (" .. tostring(src):sub(1, 80) .. ")") end' -- ganti jika URL script berbeda
     local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
     local autoExecQueued = false
 
@@ -2550,7 +2878,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             local want2D = zerohub.Toggles.Box2D or zerohub.Toggles.HealthBarESP or zerohub.Toggles.Tracers or zerohub.Toggles.OOFArrows
             local center = vp / 2
 
-            for _, p in ipairs(Players:GetPlayers()) do
+            for _, p in ipairs(NPC.targets()) do
                 if p ~= LocalPlayer then
                     if want2D then
                         local entry = getOrCreateBoxEntry(p)
@@ -2654,7 +2982,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             lastSlowTick = tick()
             safeRun("SLOW_TICK_ESP3D", function()
                 if zerohub.Toggles.Chams or zerohub.Toggles.DistanceESP then
-                    for _, p in ipairs(Players:GetPlayers()) do
+                    for _, p in ipairs(NPC.targets()) do
                         syncPlayer3DESP(p)
                     end
                 else
