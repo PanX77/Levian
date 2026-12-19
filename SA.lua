@@ -24,7 +24,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
     local zerohub = {
-        Version = "1.1.3",
+        Version = "1.1.4",
         Title = "Levian Hub",
         ConfigFolder = "Levian Hub/sa_configs",
         Connections = {},
@@ -239,7 +239,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     local Window = LevianUI.CreateMain({
         Title = "Levian Hub",
-        Desc = " | SA",
+        Desc = " | Sniper Arena",
     })
 
     local function notify(title, content, duration)
@@ -1797,7 +1797,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     registerToggle(Tabs.Combat, "NPCTarget", {
         Title = "Target Entity / Bot",
-        Desc = "Musuh SA = entity di Highlight.Enemy",
+        Desc = "Musuh Sniper Arena = entity di Highlight.Enemy",
         Value = true,
     })
 
@@ -3301,8 +3301,8 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
     end)
 
-    logEvent( "Levian Hub | SA loaded", zerohub.Version)
-    notify("Levian Hub", "SA loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
+    logEvent( "Levian Hub | Sniper Arena loaded", zerohub.Version)
+    notify("Levian Hub", "Sniper Arena loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
 
     if zerohub.Toggles.AutoMinimize then
         task.delay(1, function()
