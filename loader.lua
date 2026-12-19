@@ -47,6 +47,14 @@ local games = {
 	[116497287371701] = "Karinderya.lua", -- Karinderya
 	[142823291] = "MM2.lua", -- Murder Mystery 2
 	[205224386] = "HideSeek.lua", -- Hide and Seek Extreme
+	[122446657157717] = "SA.lua", -- Sniper Arena
+	[126042865144779] = "SA.lua", -- Sniper Arena Arcade
+	[81864505280935] = "SA.lua", -- Sniper Arena GunGmae
+	[100408391741219] = "SA.lua", -- Sniper Arena Grapple
+	[115517196855730] = "SA.lua", -- Sniper Arena Dash Arcade
+	[114302148100793] = "SA.lua", -- Sniper Arena Ranked Arcade
+	[97351083183660] = "SA.lua", -- Sniper Arena No Bots Ranked Arcade
+	[90165746516953] = "SA.lua", -- Sniper Arena Matchmaking
 }
 
 
