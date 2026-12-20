@@ -24,7 +24,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local IsMobile = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 
     local zerohub = {
-        Version = "2.0.2",
+        Version = "2.0.4",
         Title = "Levian Hub",
         ConfigFolder = "Levian Hub/rivals_configs",
         Connections = {},
@@ -239,7 +239,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     local Window = LevianUI.CreateMain({
         Title = "Levian Hub",
-        Desc = " | All FPS V2",
+        Desc = " | All Fps",
     })
 
     local function notify(title, content, duration)
@@ -3044,8 +3044,8 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
     end)
 
-    logEvent( "Levian Hub | All FPS loaded", zerohub.Version)
-    notify("Levian Hub", "All FPS loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
+    logEvent( "Levian Hub | All Fps loaded", zerohub.Version)
+    notify("Levian Hub", "All Fps loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
 
     if zerohub.Toggles.AutoMinimize then
         task.delay(1, function()
