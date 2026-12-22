@@ -50,6 +50,7 @@ local Config = {
     DrinkInterval = 8,       -- minimum seconds between two chiller visits (requests pile up, one visit gives them all)
     DrinkNoStockWait = 45,   -- the drink that was asked for is out of stock: do not reopen the chiller for this long
     ServeStack = 3,          -- foods picked up before delivering (set to how many your character can carry)
+    HeldTimeout = 20,        -- a carried food nobody takes within this many seconds is forgotten (Serve keeps going)
 
     TruckMaxTeleport = 250,
     CleanMaxTeleport = 250,
@@ -220,7 +221,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Picks up trash instantly, presses Throw until it disappears",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Open Santa Gift", gift_d = "Only Open Gift (Santa Gifts) prompts",
-        st_serve_carry = "Carrying %d foods, delivering", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles",
+        st_serve_carry = "Carrying %d foods, delivering", st_wash_held = "Still carrying %d food(s): serving before washing", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles",
         staff = "Auto Hop on Staff", staff_d = "Hops to another server when a Mod / Dev / Streamer of the group joins", staff_roles = "Copy Group Roles", st_staff_hop = "Staff %s (%s) is here: hopping", st_staff_roles = "Group roles copied (%d)", st_staff_fail = "Could not read the group roles",
         drink = "Auto Drink", drink_d = "Gets Softdrink and gives the drinks the customers asked for", st_drink_none = "Drink: nobody wants a drink", st_drink_get = "Drink: getting Softdrink", st_drink_give = "Drink: give %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleports to the Ang Pao lying around the map and collects it", st_ang_none = "Ang Pao: nothing to collect", st_ang_do = "Ang Pao: %s",
@@ -272,7 +273,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Ambil sampah langsung, tekan Throw sampai hilang",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Buka Santa Gift", gift_d = "Hanya prompt Open Gift (Santa Gifts)",
-        st_serve_carry = "Membawa %d makanan, mengantar", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan",
+        st_serve_carry = "Membawa %d makanan, mengantar", st_wash_held = "Masih membawa %d makanan: antar dulu sebelum mencuci", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan",
         staff = "Auto Hop Staff", staff_d = "Pindah server jika Mod / Dev / Streamer grup masuk server", staff_roles = "Salin Role Grup", st_staff_hop = "Staff %s (%s) ada di server: pindah", st_staff_roles = "Role grup disalin (%d)", st_staff_fail = "Gagal membaca role grup",
         drink = "Auto Drink", drink_d = "Ambil Softdrink dan beri minuman yang diminta pelanggan", st_drink_none = "Drink: tidak ada yang minta minuman", st_drink_get = "Drink: mengambil Softdrink", st_drink_give = "Drink: beri %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleport ke Ang Pao di seluruh map lalu mengambilnya", st_ang_none = "Ang Pao: tidak ada yang bisa diambil", st_ang_do = "Ang Pao: %s",
@@ -1101,7 +1102,7 @@ end
 ---------------------------- Scheduler ----------------------------
 -- Drink and Wash ask Sched.yield(key) before they move: it is true while a more important feature that is switched
 -- on has work waiting (Sched.pending), until Config.Starve runs out. One table = one local slot.
-local Sched = { pending = {}, since = {}, assignT = -10, assignV = false, pressure = 0 }
+local Sched = { pending = {}, since = {}, assignT = -10, assignV = false, pressure = 0, held = {}, tried = {} }
 
 function Sched.yield(key)
     local pr = Config.Priority[key]
@@ -1228,7 +1229,7 @@ function Sched.foods()
     end
     return foods
 end
-Sched.pending.Serve = function() return #Sched.foods() > 0 end
+Sched.pending.Serve = function() return #Sched.held > 0 or #Sched.foods() > 0 end
 
 -- picks up one more food while already carrying something: one try, no ban if it fails (hands full)
 function Sched.pick(p)
@@ -1240,36 +1241,84 @@ function Sched.pick(p)
     return not (p.Parent and p.Enabled)
 end
 
--- brings one carried food to its table (the Serve prompt on the dining table)
-function Sched.deliver(c)
-    local match, fallback
+-- one press on a Serve prompt. No 120 s ban like pressWithRetry: a prompt that does not take this dish is just "not this seat"
+function Sched.press(p)
+    if not (p.Parent and p.Enabled) then return true end
+    if not teleportNear(p) then return false end
+    task.wait(0.2)
+    trigger(p)
+    task.wait(0.6)
+    return not (p.Parent and p.Enabled)
+end
+
+-- enabled Serve prompts on the dining tables, freshly scanned (their text changes right after every pickup / serve)
+function Sched.servePrompts()
+    scan.t = -100
+    local out = {}
     for _, s in ipairs(allPrompts()) do
-        if isServePrompt(s) and isRealServe(s) then
-            local t2, seat2 = tableOf(s)
-            if t2 == c.tbl and (not c.seat or not seat2 or c.seat == seat2) then
-                fallback = fallback or s
-                if string.find(norm(s.ActionText), c.food, 1, true) then
-                    match = s
-                    break
+        if isServePrompt(s) and isRealServe(s) then out[#out + 1] = s end
+    end
+    return out
+end
+
+-- Hands over everything in Sched.held. Driven by the dish, not by the table: a seat that asks for a dish we carry
+-- gets it (the original table first, any other table if that customer is gone). Food nobody takes within
+-- Config.HeldTimeout is forgotten. While food is in hand the Wash prompt does not work, so this runs before every wash.
+function Sched.serveHeld()
+    local h = Sched.held
+    local misses = 0
+    while State.Serve do
+        local now = os.clock()
+        for i = #h, 1, -1 do
+            if now - h[i].t > Config.HeldTimeout then table.remove(h, i) end
+        end
+        if #h == 0 or misses >= 2 then break end
+
+        local list = Sched.servePrompts()
+        local function usable(sp) return not (Sched.tried[sp] and Sched.tried[sp] > os.clock()) end
+        local target, ti
+        for i, c in ipairs(h) do
+            local other
+            for _, sp in ipairs(list) do
+                if usable(sp) and string.find(norm(sp.ActionText), c.food, 1, true) then
+                    if tableOf(sp) == c.tbl then target = sp break end
+                    other = other or sp
                 end
             end
+            target = target or other
+            if target then ti = i break end
         end
-    end
-    local target = match or fallback
-    if target then
-        setStatus(tr("st_serve_go", tostring(c.tbl)))
-        pressWithRetry(target, 3)
-    else
-        setStatus(tr("st_serve_nofind", tostring(c.tbl)))
+        if not target then -- the prompts do not name the dish: the table of the oldest carried food
+            for _, sp in ipairs(list) do
+                if usable(sp) and tableOf(sp) == h[1].tbl then target, ti = sp, 1 break end
+            end
+        end
+        if not target then break end -- nobody wants it right now
+
+        setStatus(tr("st_serve_go", tostring(h[ti].tbl)))
+        if Sched.press(target) then
+            table.remove(h, ti)
+            misses = 0
+        else
+            Sched.tried[target] = os.clock() + 6
+            misses = misses + 1
+        end
+        task.wait(0.3)
     end
 end
 
--- one round: pick up to Config.ServeStack foods, then deliver them table by table.
+-- one round: hand over what we still carry, pick up to Config.ServeStack foods, hand them over.
 -- (one round per call, so Take Order can slip in between rounds)
 local function autoServe()
+    local stack = math.max(1, math.floor(tonumber(Config.ServeStack) or 1))
+    if #Sched.held > 0 then
+        Sched.serveHeld()
+        if #Sched.held >= stack then return end -- hands full: nothing more to pick up yet
+    end
+
     local foods = Sched.foods()
     if #foods == 0 then
-        setStatus(tr("st_serve_none"))
+        if #Sched.held == 0 then setStatus(tr("st_serve_none")) end
         return
     end
     table.sort(foods, function(a, b)
@@ -1280,32 +1329,29 @@ local function autoServe()
         return (tonumber(sa) or 0) < (tonumber(sb) or 0)
     end)
 
-    local stack = math.max(1, math.floor(tonumber(Config.ServeStack) or 1))
-    local carried = {}
+    local picked = 0
     for _, f in ipairs(foods) do
-        if #carried >= stack or not State.Serve then break end
+        if #Sched.held >= stack or not State.Serve then break end
         if f.Parent and f.Enabled then
             local tbl, seat = tableOf(f)
             setStatus(tr("st_serve_pick", f.ActionText, tostring(tbl)))
             local ok
-            if #carried == 0 then ok = pressWithRetry(f, 2) else ok = Sched.pick(f) end
+            if #Sched.held == 0 then ok = pressWithRetry(f, 2) else ok = Sched.pick(f) end
             if ok then
-                carried[#carried + 1] = { tbl = tbl, seat = seat, food = norm(f.ActionText) }
-            elseif #carried > 0 then
-                break -- hands full (or too far): deliver what we already carry
+                Sched.held[#Sched.held + 1] = { tbl = tbl, seat = seat, food = norm(f.ActionText), t = os.clock() }
+                picked = picked + 1
+            elseif #Sched.held > 0 then
+                break -- hands full (or too far): hand over what we already carry
             else
                 setStatus(tr("st_serve_far", f.ActionText))
             end
         end
     end
-    if #carried == 0 then return end
+    if picked == 0 then return end
 
     task.wait(0.6)
-    if #carried > 1 then setStatus(tr("st_serve_carry", #carried)) end
-    for _, c in ipairs(carried) do
-        if not State.Serve then return end
-        Sched.deliver(c)
-    end
+    if #Sched.held > 1 then setStatus(tr("st_serve_carry", #Sched.held)) end
+    Sched.serveHeld()
 end
 
 ---------------------------- Wash ----------------------------
@@ -1318,6 +1364,14 @@ local function autoWash()
     if not p then
         Sched.pressure = 0
         return
+    end
+    if #Sched.held > 0 and State.Serve then
+        -- food in hand: the Wash prompt does not work until it is served
+        setStatus(tr("st_wash_held", #Sched.held))
+        Sched.serveHeld()
+        if #Sched.held > 0 then return end
+        p = washPrompt()
+        if not p then return end
     end
     if Sched.yield("Wash") then return end -- orders / food first, but Wash always gets its share (Config.Starve.Wash)
 
