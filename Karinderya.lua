@@ -42,9 +42,33 @@ local Config = {
 
     WashHold = 3,            -- Auto Wash: hold seconds, then release and repeat
 
+    -- Work order when the restaurant is busy (lower number goes first). Drink and Wash step aside while a
+    -- customer order or food is waiting, but never longer than Starve seconds (then they take one turn anyway).
+    Priority = { Take = 1, Serve = 2, Wash = 3, Drink = 4 },
+    Starve = { Drink = 15, Wash = 6 },
+    WashBurst = 9,           -- when Wash gets its turn it keeps washing for up to this many seconds (while dishes remain)
+    DrinkInterval = 8,       -- minimum seconds between two chiller visits (requests pile up, one visit gives them all)
+    DrinkNoStockWait = 45,   -- the drink that was asked for is out of stock: do not reopen the chiller for this long
+    ServeStack = 3,          -- foods picked up before delivering (set to how many your character can carry)
+
     TruckMaxTeleport = 250,
     CleanMaxTeleport = 250,
     EventMaxTeleport = 250,
+    -- Auto Collect Ang Pao: pickups lying around the whole map (prompt / click / touch)
+    AngpaoWords = { "angpao", "ang pao", "ang_pao", "angpow", "ampao", "red envelope", "redenvelope", "envelope" },
+    AngpaoMaxTeleport = 2000,
+    -- Auto Hop on Staff: hops to another server when a member of the group with one of these roles is in the server
+    StaffGroup = 985559810,                              -- SILOG (roblox.com/share/g/985559810)
+    StaffRoles = { "mod", "dev", "streamer", "admin" },  -- part of the role name, any case ("mod" matches "mods"). Group roles: Streamer 67, mods 70, Dev 99, Admin 254
+    StaffUsers = {},                                     -- extra usernames, example: { "SomeName", "Other" }
+    StaffMinRank = nil,                                  -- optional: also hop for any member whose rank number is >= this
+    -- Settings page: Auto Execute queues this loader for the next teleport / server hop
+    AutoExecLoader = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/loader.lua",
+    -- saved settings: <executor workspace>/Levian Hub/Karinderya.json
+    SaveFolder = "Levian Hub",
+    SaveFile = "Karinderya.json",
+    RestoreWait = 45,                                    -- seconds to wait for your restaurant before saved toggles are switched back on
+    AngpaoFolder = "AngpaoLocal", -- Workspace.AngpaoLocal.Angpao<N> (client side pickups with a BillboardGui, spread over the map)
 
     -- If one of these texts shows up on screen, Auto Event stops by itself
     EventStop = { "not enough", "insufficient", "don't have enough", "dont have enough",
@@ -187,17 +211,19 @@ local Strings = {
         hop_go = "Joining (%d/%d)", hop_fail = "Teleport failed: %s",
         player = "Player", select_player = "Select Player", refresh_player = "Refresh Player",
         target = "Target: %s", player_list = "Player list updated", status = "Status: %s", idle = "idle",
-        auto = "Auto", tools = "Tools",
+        auto = "Auto",
         farm = "Auto Farm", farm_d = "Runs Take Order + Serve + Wash",
         take = "Auto Take Order", take_d = "Opens Take Order and presses the top Assign",
         serve = "Auto Serve", serve_d = "Picks up food, goes to the customer, presses Serve",
         wash = "Auto Wash", wash_d = "Only Wash prompts (hold 3s, release, repeat)",
         clean = "Auto Clean Up", clean_d = "Only Clean Up prompts (any trash)",
         garbage = "Auto Garbage", garbage_d = "Picks up trash instantly, presses Throw until it disappears",
-        scan = "Scan Prompts (see F9)", scan_done = "%d prompts found, check console (F9)",
-        scan_shop = "Scan Shop UI (see F9)",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Open Santa Gift", gift_d = "Only Open Gift (Santa Gifts) prompts",
+        st_serve_carry = "Carrying %d foods, delivering", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles",
+        staff = "Auto Hop on Staff", staff_d = "Hops to another server when a Mod / Dev / Streamer of the group joins", staff_roles = "Copy Group Roles", st_staff_hop = "Staff %s (%s) is here: hopping", st_staff_roles = "Group roles copied (%d)", st_staff_fail = "Could not read the group roles",
+        drink = "Auto Drink", drink_d = "Gets Softdrink and gives the drinks the customers asked for", st_drink_none = "Drink: nobody wants a drink", st_drink_get = "Drink: getting Softdrink", st_drink_give = "Drink: give %s",
+        angpao = "Auto Collect Ang Pao", angpao_d = "Teleports to the Ang Pao lying around the map and collects it", st_ang_none = "Ang Pao: nothing to collect", st_ang_do = "Ang Pao: %s",
         shop_items = "Shop Items", shop_pick = "Items to buy", refresh_items = "Refresh Items (open shop first)",
         autobuy = "Auto Buy", autobuy_d = "Buys only the selected items (sent straight to the server)",
         buyall = "Buy All", buyall_d = "Buys every item in the shop",
@@ -237,17 +263,19 @@ local Strings = {
         hop_go = "Pindah (%d/%d)", hop_fail = "Gagal pindah: %s",
         player = "Pemain", select_player = "Pilih Pemain", refresh_player = "Refresh Pemain",
         target = "Target: %s", player_list = "Daftar pemain diperbarui", status = "Status: %s", idle = "diam",
-        auto = "Otomatis", tools = "Alat",
+        auto = "Otomatis",
         farm = "Auto Farm", farm_d = "Menjalankan Take Order + Serve + Wash",
         take = "Auto Take Order", take_d = "Membuka Take Order dan menekan Assign paling atas",
         serve = "Auto Serve", serve_d = "Ambil makanan, ke pelanggan, tekan Serve",
         wash = "Auto Wash", wash_d = "Hanya prompt Wash (tahan 3 dtk, lepas, ulangi)",
         clean = "Auto Clean Up", clean_d = "Hanya prompt Clean Up (sampah apa pun)",
         garbage = "Auto Garbage", garbage_d = "Ambil sampah langsung, tekan Throw sampai hilang",
-        scan = "Scan Prompt (lihat F9)", scan_done = "%d prompt ditemukan, cek console (F9)",
-        scan_shop = "Scan UI Toko (lihat F9)",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Buka Santa Gift", gift_d = "Hanya prompt Open Gift (Santa Gifts)",
+        st_serve_carry = "Membawa %d makanan, mengantar", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan",
+        staff = "Auto Hop Staff", staff_d = "Pindah server jika Mod / Dev / Streamer grup masuk server", staff_roles = "Salin Role Grup", st_staff_hop = "Staff %s (%s) ada di server: pindah", st_staff_roles = "Role grup disalin (%d)", st_staff_fail = "Gagal membaca role grup",
+        drink = "Auto Drink", drink_d = "Ambil Softdrink dan beri minuman yang diminta pelanggan", st_drink_none = "Drink: tidak ada yang minta minuman", st_drink_get = "Drink: mengambil Softdrink", st_drink_give = "Drink: beri %s",
+        angpao = "Auto Collect Ang Pao", angpao_d = "Teleport ke Ang Pao di seluruh map lalu mengambilnya", st_ang_none = "Ang Pao: tidak ada yang bisa diambil", st_ang_do = "Ang Pao: %s",
         shop_items = "Item Toko", shop_pick = "Item yang dibeli", refresh_items = "Refresh Item (buka toko dulu)",
         autobuy = "Auto Buy", autobuy_d = "Hanya membeli item yang dipilih (langsung ke server)",
         buyall = "Buy All", buyall_d = "Membeli semua item di toko",
@@ -292,7 +320,7 @@ end
 
 --------------------------- state ---------------------------
 local Target = LocalPlayer -- selected player (default: yourself)
-local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Buy", "BuyAll", "FurnBuy", "FurnBuyAll", "Thief" }
+local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Angpao", "Drink", "Staff", "Buy", "BuyAll", "FurnBuy", "FurnBuyAll", "Thief" }
 local State, Run, Active = {}, {}, {}
 for _, k in ipairs(Keys) do State[k] = false; Run[k] = 0; Active[k] = false end
 local Toggles = {}
@@ -434,9 +462,25 @@ end
 
 -- only one feature moves/acts at a time (they take turns)
 local Busy = false
-local function locked(fn)
+local Waiting, waitSeq = {}, 0
+local function locked(fn, key)
+    -- when several features wait for their turn, the one with the lowest Config.Priority number goes first
+    local pr = (key and Config.Priority[key]) or 5
+    waitSeq = waitSeq + 1
+    local me = waitSeq
+    Waiting[me] = pr
     local t0 = os.clock()
-    while Busy and os.clock() - t0 < 30 do task.wait(0.05) end
+    while os.clock() - t0 < 30 do
+        if not Busy then
+            local first = true
+            for id, p in pairs(Waiting) do
+                if id ~= me and (p < pr or (p == pr and id < me)) then first = false break end
+            end
+            if first then break end
+        end
+        task.wait(0.05)
+    end
+    Waiting[me] = nil
     Busy = true
     local ok, err = pcall(fn)
     Busy = false
@@ -1017,15 +1061,15 @@ local function clickAssignButton()
 end
 
 --------------------------- loops ---------------------------
-local NoLock = { Garbage = true, Buy = true, BuyAll = true, FurnBuy = true, FurnBuyAll = true, Thief = true } -- these manage their own locking / do not move
+local NoLock = { Garbage = true, Buy = true, BuyAll = true, FurnBuy = true, FurnBuyAll = true, Staff = true, Thief = true } -- these manage their own locking / do not move
 
 -- while a garbage bag is in hand, only Garbage (and non-moving Buy) may run
 local function carryBlocks(key)
-    return GarbageCarry and key ~= "Garbage" and key ~= "Buy" and key ~= "BuyAll" and key ~= "FurnBuy" and key ~= "FurnBuyAll"
+    return GarbageCarry and key ~= "Garbage" and key ~= "Buy" and key ~= "BuyAll" and key ~= "FurnBuy" and key ~= "FurnBuyAll" and key ~= "Staff"
 end
 
 local LeaveKeys = { CleanUp = true, Garbage = true, Event = true, Gift = true, Thief = true }
-local HomeKeys = { Take = true, Serve = true, Wash = true }
+local HomeKeys = { Take = true, Serve = true, Wash = true, Drink = true }
 
 local function startLoop(key, body)
     Run[key] = Run[key] + 1
@@ -1047,12 +1091,44 @@ local function startLoop(key, body)
                     local before = MoveLog.count
                     body()
                     if LeaveKeys[key] and MoveLog.count ~= before and farFromHome() then goHome() end
-                end)
+                end, key)
             end
             task.wait(Config.Delay)
         end
     end)
 end
+
+---------------------------- Scheduler ----------------------------
+-- Drink and Wash ask Sched.yield(key) before they move: it is true while a more important feature that is switched
+-- on has work waiting (Sched.pending), until Config.Starve runs out. One table = one local slot.
+local Sched = { pending = {}, since = {}, assignT = -10, assignV = false, pressure = 0 }
+
+function Sched.yield(key)
+    local pr = Config.Priority[key]
+    local busy = false
+    if pr then
+        for k, fn in pairs(Sched.pending) do
+            local pk = Config.Priority[k]
+            if k ~= key and State[k] and pk and pk < pr then
+                local ok, r = pcall(fn)
+                if ok and r then busy = true break end
+            end
+        end
+    end
+    if not busy then
+        Sched.since[key] = nil
+        return false
+    end
+    local now = os.clock()
+    Sched.since[key] = Sched.since[key] or now
+    local limit = Config.Starve[key]
+    -- dishes piling up (Wash found more dirty plates after its last turn): Wash waits less and less
+    if limit and key == "Wash" then limit = limit / (1 + Sched.pressure) end
+    if limit and now - Sched.since[key] > limit then return false end
+    return true
+end
+
+function Sched.done(key) Sched.since[key] = nil end
 
 ---------------------------- Take Order ----------------------------
 -- Presses the topmost Assign when the Take Order UI is open. When it is closed
@@ -1069,6 +1145,26 @@ local function autoTakeOrder()
         task.wait(0.5)
         clickAssignButton()
     end
+end
+
+-- cheap "is a customer waiting to order?" for the scheduler (cached, never presses anything)
+Sched.pending.Take = function()
+    if os.clock() - Sched.assignT < 0.5 then return Sched.assignV end
+    local v = false
+    local gui = playerGui()
+    if gui then
+        for _, b in ipairs(gui:GetDescendants()) do
+            if (b:IsA("TextButton") or b:IsA("ImageButton")) and reallyVisible(b) and matchAny(buttonText(b), Config.Assign) then
+                v = true
+                break
+            end
+        end
+    end
+    if not v and os.clock() - lastTake >= Config.TakeRetry then
+        v = #findPrompts(function(t) return matchAny(t, Config.TakeOrder) end) > 0
+    end
+    Sched.assignT, Sched.assignV = os.clock(), v
+    return v
 end
 
 ---------------------------- Serve ----------------------------
@@ -1122,63 +1218,123 @@ local function allPrompts(wide)
     return findPrompts(function() return true end, wide)
 end
 
-local function autoServe()
+-- food that is ready on the counter slots
+function Sched.foods()
     local foods = {}
     for _, p in ipairs(allPrompts()) do
         if tableOf(p) and not isServePrompt(p) and (Config.AnyCooked or isFoodName(p.ActionText)) and isRealFood(p) then
             table.insert(foods, p)
         end
     end
+    return foods
+end
+Sched.pending.Serve = function() return #Sched.foods() > 0 end
+
+-- picks up one more food while already carrying something: one try, no ban if it fails (hands full)
+function Sched.pick(p)
+    if not (p.Parent and p.Enabled) then return false end
+    if not teleportNear(p) then return false end
+    task.wait(0.2)
+    trigger(p)
+    task.wait(0.6)
+    return not (p.Parent and p.Enabled)
+end
+
+-- brings one carried food to its table (the Serve prompt on the dining table)
+function Sched.deliver(c)
+    local match, fallback
+    for _, s in ipairs(allPrompts()) do
+        if isServePrompt(s) and isRealServe(s) then
+            local t2, seat2 = tableOf(s)
+            if t2 == c.tbl and (not c.seat or not seat2 or c.seat == seat2) then
+                fallback = fallback or s
+                if string.find(norm(s.ActionText), c.food, 1, true) then
+                    match = s
+                    break
+                end
+            end
+        end
+    end
+    local target = match or fallback
+    if target then
+        setStatus(tr("st_serve_go", tostring(c.tbl)))
+        pressWithRetry(target, 3)
+    else
+        setStatus(tr("st_serve_nofind", tostring(c.tbl)))
+    end
+end
+
+-- one round: pick up to Config.ServeStack foods, then deliver them table by table.
+-- (one round per call, so Take Order can slip in between rounds)
+local function autoServe()
+    local foods = Sched.foods()
     if #foods == 0 then
         setStatus(tr("st_serve_none"))
         return
     end
+    table.sort(foods, function(a, b)
+        local ta, sa = tableOf(a)
+        local tb, sb = tableOf(b)
+        ta, tb = tonumber(ta) or 999, tonumber(tb) or 999
+        if ta ~= tb then return ta < tb end
+        return (tonumber(sa) or 0) < (tonumber(sb) or 0)
+    end)
 
+    local stack = math.max(1, math.floor(tonumber(Config.ServeStack) or 1))
+    local carried = {}
     for _, f in ipairs(foods) do
-        if not State.Serve then return end
-        local tbl, seat = tableOf(f)
-        local foodName = norm(f.ActionText)
-
-        setStatus(tr("st_serve_pick", f.ActionText, tostring(tbl)))
-        if pressWithRetry(f, 2) then
-            task.wait(0.6)
-            -- Serve prompt of the same table (on the dining table, one per seat)
-            local match, fallback
-            for _, s in ipairs(allPrompts()) do
-                if isServePrompt(s) and isRealServe(s) then
-                    local t2, seat2 = tableOf(s)
-                    if t2 == tbl and (not seat or not seat2 or seat == seat2) then
-                        fallback = fallback or s
-                        if string.find(norm(s.ActionText), foodName, 1, true) then
-                            match = s
-                            break
-                        end
-                    end
-                end
-            end
-            local target = match or fallback
-            if target then
-                setStatus(tr("st_serve_go", tostring(tbl)))
-                pressWithRetry(target, 3)
+        if #carried >= stack or not State.Serve then break end
+        if f.Parent and f.Enabled then
+            local tbl, seat = tableOf(f)
+            setStatus(tr("st_serve_pick", f.ActionText, tostring(tbl)))
+            local ok
+            if #carried == 0 then ok = pressWithRetry(f, 2) else ok = Sched.pick(f) end
+            if ok then
+                carried[#carried + 1] = { tbl = tbl, seat = seat, food = norm(f.ActionText) }
+            elseif #carried > 0 then
+                break -- hands full (or too far): deliver what we already carry
             else
-                setStatus(tr("st_serve_nofind", tostring(tbl)))
+                setStatus(tr("st_serve_far", f.ActionText))
             end
-        else
-            setStatus(tr("st_serve_far", f.ActionText))
         end
+    end
+    if #carried == 0 then return end
+
+    task.wait(0.6)
+    if #carried > 1 then setStatus(tr("st_serve_carry", #carried)) end
+    for _, c in ipairs(carried) do
+        if not State.Serve then return end
+        Sched.deliver(c)
     end
 end
 
 ---------------------------- Wash ----------------------------
 -- one hold cycle per iteration (hold, release); next iteration repeats while the prompt is still there
 local function autoWash()
-    local p = findPrompts(function(t) return (t:gsub("%s+", "")) == "wash" end)[1]
-    if p and teleportNear(p) then
+    local function washPrompt()
+        return findPrompts(function(t) return (t:gsub("%s+", "")) == "wash" end)[1]
+    end
+    local p = washPrompt()
+    if not p then
+        Sched.pressure = 0
+        return
+    end
+    if Sched.yield("Wash") then return end -- orders / food first, but Wash always gets its share (Config.Starve.Wash)
+
+    -- Wash got its turn: keep washing while dishes remain, for at most Config.WashBurst seconds
+    local t0, did = os.clock(), false
+    repeat
+        if not teleportNear(p) then break end
         task.wait(0.15)
         setStatus(tr("st_wash", Config.WashHold))
         holdPrompt(p, Config.WashHold)
+        did = true
         task.wait(0.3)
-    end
+        if not (p.Parent and p.Enabled) then p = washPrompt() end -- the next pile may be a different prompt
+    until not p or not State.Wash or os.clock() - t0 >= Config.WashBurst
+    Sched.done("Wash")
+    -- still dirty dishes after the burst: the pile is growing, so Wash comes back sooner next time
+    if did then Sched.pressure = p and math.min(3, Sched.pressure + 1) or 0 end
 end
 
 ---------------------------- Clean Up ----------------------------
@@ -1324,6 +1480,128 @@ local function autoGarbage()
 end
 
 ---------------------------- Santa Gift ----------------------------
+-- Ang Pao pickups lying around the map: prompt (preferred) or ClickDetector / touch part. Teleports to the nearest one.
+local angTaken = {}                        -- instance -> os.clock() until it is ignored
+local angParts = { t = -1000, list = {} }  -- ClickDetector / touch parts (rescanned every 3 s)
+
+local function angText(o)
+    local t = lower(o:GetFullName())
+    if o:IsA("ProximityPrompt") then t = t .. " " .. promptText(o) end
+    return t
+end
+
+local function angMatches(o)
+    local t = angText(o)
+    if has(t, "carolers") or has(t, "give") or has(t, "buy") then return false end -- the Carolers "Give 100 Ang Pao" is Auto Carolers
+    for _, w in ipairs(Config.AngpaoWords) do
+        if has(t, w) then return true end
+    end
+    return false
+end
+
+local function angCandidates()
+    local out = {}
+    local hrp = getHRP()
+    -- the real Ang Pao pickups: parts inside Workspace.AngpaoLocal
+    local folder = workspace:FindFirstChild(Config.AngpaoFolder)
+    if folder then
+        for _, c in ipairs(folder:GetChildren()) do
+            local part = c:IsA("BasePart") and c
+                or (c:IsA("Model") and (c.PrimaryPart or c:FindFirstChildWhichIsA("BasePart", true)))
+            if part and (angTaken[c] or 0) < os.clock() then
+                out[#out + 1] = { inst = c, pos = part.Position, kind = "local" }
+            end
+        end
+        if #out > 0 then
+            if hrp then
+                table.sort(out, function(a, b) return (a.pos - hrp.Position).Magnitude < (b.pos - hrp.Position).Magnitude end)
+            end
+            return out
+        end
+    end
+    for _, v in ipairs(scanWide()) do
+        if v.Parent and v.Enabled and not isOwnPrompt(v) and (angTaken[v] or 0) < os.clock()
+            and not (badPrompt[v] and badPrompt[v] > os.clock()) and angMatches(v) then
+            local pos = promptPosition(v)
+            if pos then out[#out + 1] = { inst = v, pos = pos, kind = "prompt" } end
+        end
+    end
+    if #out == 0 then
+        if os.clock() - angParts.t > 3 then
+            local l = {}
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("ClickDetector") or d:IsA("TouchTransmitter") then
+                    local part = d.Parent
+                    if part and part:IsA("BasePart") and angMatches(part) then l[#l + 1] = { inst = part, det = d } end
+                end
+            end
+            angParts.t, angParts.list = os.clock(), l
+        end
+        for _, e in ipairs(angParts.list) do
+            local part = e.inst
+            if part.Parent and (angTaken[part] or 0) < os.clock() then
+                out[#out + 1] = { inst = part, pos = part.Position, kind = e.det:IsA("ClickDetector") and "click" or "touch", det = e.det }
+            end
+        end
+    end
+    if hrp then
+        table.sort(out, function(a, b) return (a.pos - hrp.Position).Magnitude < (b.pos - hrp.Position).Magnitude end)
+    end
+    return out
+end
+
+local function autoAngpao()
+    local c = angCandidates()[1]
+    if not c then
+        setStatus(tr("st_ang_none"))
+        if farFromHome() then goHome() end -- nothing left: go back to the restaurant
+        return
+    end
+    local inst = c.inst
+    setStatus(tr("st_ang_do", inst.Name))
+    if c.kind == "local" then
+        if not getHRP() then return end
+        tpCF(CFrame.new(c.pos + Vector3.new(0, 1.5, 0)), "angpao " .. inst.Name)
+        -- the pickup is handled by the game: standing on it should make it disappear
+        local t0 = os.clock()
+        while inst.Parent and os.clock() - t0 < 1.0 do task.wait(0.1) end
+        if inst.Parent then
+            -- still there: try its own controls (button in the BillboardGui / click / prompt)
+            for _, d in ipairs(inst:GetDescendants()) do
+                if d:IsA("GuiButton") then pressButton(d)
+                elseif d:IsA("ClickDetector") and fireclickdetector then pcall(fireclickdetector, d)
+                elseif d:IsA("ProximityPrompt") then trigger(d) end
+            end
+            task.wait(0.4)
+        end
+        angTaken[inst] = os.clock() + (inst.Parent and 15 or 2)
+        return
+    end
+    if c.kind == "prompt" then
+        if teleportNear(inst, Config.AngpaoMaxTeleport) then
+            task.wait(0.15)
+            trigger(inst)
+            task.wait(0.4)
+        end
+        angTaken[inst] = os.clock() + (inst.Parent and inst.Enabled and 30 or 5)
+    else
+        local hrp = getHRP()
+        if not hrp then return end
+        tpCF(CFrame.new(c.pos + Vector3.new(0, 3, 0)), "angpao " .. inst:GetFullName())
+        task.wait(0.3)
+        hrp = getHRP()
+        if hrp then
+            if c.kind == "click" and fireclickdetector then
+                pcall(fireclickdetector, c.det)
+            elseif c.kind == "touch" and firetouchinterest then
+                pcall(function() firetouchinterest(hrp, inst, 0); task.wait(0.1); firetouchinterest(hrp, inst, 1) end)
+            end
+        end
+        task.wait(0.4)
+        angTaken[inst] = os.clock() + 20
+    end
+end
+
 local function autoGift()
     local p = findPrompts(function(t) return has(t, "open gift") and has(t, "santa gifts") end)[1]
     if not p then
@@ -1675,43 +1953,87 @@ local function autoFurnBuyAll()
     furnRun(l, "FurnBuyAll")
 end
 
+---------------------------- Auto Drink ----------------------------
+-- Customers sometimes ask for a drink after they are served. The restaurant's  Softdrinks.Chiller.PromptPart.Get
+-- prompt is enabled only while someone wants a drink. Pressing it opens  GUI.Frames.SoftDrinks  where the
+-- Give button (Scrolling.<Drink>.Buttons.Give) is Visible ONLY for the drinks that were asked for.
+local drinkSkipUntil = 0
+
+local function autoDrink()
+    if os.clock() < drinkSkipUntil then return end
+    local p = findPrompts(function(t) return has(t, "get") and has(t, "softdrink") end)[1]
+    if not p then
+        setStatus(tr("st_drink_none"))
+        return
+    end
+    if Sched.yield("Drink") then return end -- orders and food first
+    if not teleportNear(p) then return end
+    setStatus(tr("st_drink_get"))
+    task.wait(0.15)
+    trigger(p)
+
+    local function frame()
+        return guiPath(LocalPlayer:FindFirstChild("PlayerGui"), "GUI", "Frames", "SoftDrinks")
+    end
+    local fr
+    local t0 = os.clock()
+    repeat
+        task.wait(0.15)
+        fr = frame()
+    until (fr and fr.Visible) or os.clock() - t0 > 2.5
+    if not (fr and fr.Visible) then
+        drinkSkipUntil = os.clock() + 3
+        return
+    end
+    task.wait(0.25)
+
+    local given, noStock = 0, false
+    for _ = 1, 4 do
+        if not State.Drink then break end
+        local any = false
+        local sc = guiPath(fr, "Scrolling")
+        if sc then
+            for _, row in ipairs(sc:GetChildren()) do
+                local give = guiPath(row, "Buttons", "Give")
+                if give and give.Visible then
+                    local q = guiPath(row, "Quantity")
+                    local n = q and tonumber(string.match(q.Text or "", "(%d+)"))
+                    if n and n <= 0 then noStock = true end
+                    if not n or n > 0 then
+                        setStatus(tr("st_drink_give", row.Name))
+                        pressButton(give)
+                        given = given + 1
+                        any = true
+                        task.wait(0.4)
+                    end
+                end
+            end
+        end
+        if not any then break end
+        task.wait(0.3)
+    end
+
+    local close = guiPath(fr, "Close")
+    if close and fr.Visible then pressButton(close) end
+    task.wait(0.3)
+    Sched.done("Drink")
+    if given > 0 then
+        drinkSkipUntil = os.clock() + Config.DrinkInterval -- let the next requests pile up: one visit gives them all
+    else
+        -- nothing could be given: out of stock waits long, anything else a short while (never spam the prompt)
+        drinkSkipUntil = os.clock() + (noStock and Config.DrinkNoStockWait or 5)
+    end
+end
+
+Sched.pending.Drink = function()
+    return os.clock() >= drinkSkipUntil and #findPrompts(function(t) return has(t, "get") and has(t, "softdrink") end) > 0
+end
+
 ---------------------------- Stop Thief ----------------------------
 -- Customers who run off get an angry emoji above their head; the game shows a notice
 -- ("Customer stole items and ran off without paying."). We hit them with Pan / Spatula.
 local thiefAlert = -1000
-local billboardScan = { t = 0, list = {} }
 local toolWarned = false
-
-local function thiefNoticeNow()
-    local gui = playerGui()
-    if not gui then return false end
-    local hit = false
-    for _, d in ipairs(gui:GetDescendants()) do
-        if d:IsA("TextLabel") and d.Text ~= "" and matchAny(lower(d.Text), Config.ThiefWords) and reallyVisible(d) then
-            hit = true
-            break
-        end
-    end
-    return hit
-end
-
-local function scanBillboards()
-    if os.clock() - billboardScan.t < 1.2 then return billboardScan.list end
-    local list = {}
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("BillboardGui") then list[#list + 1] = v end
-    end
-    billboardScan.t, billboardScan.list = os.clock(), list
-    return list
-end
-
-local function guiPosition(b)
-    local a = b.Adornee or b.Parent
-    if a and a:IsA("BasePart") then return a.Position end
-    if a and a:IsA("Attachment") then return a.WorldPosition end
-    local part = a and a:FindFirstAncestorWhichIsA("BasePart")
-    return part and part.Position or nil
-end
 
 -- fleeing customers are NPC models with the attribute IsRunaway = true (NPCPlotName = their restaurant)
 local function isPlayerModel(m)
@@ -1848,8 +2170,180 @@ local function fewestServer()
     joinServer(best.id)
 end
 
+---------------------------- Saved settings ----------------------------
+-- <workspace>/Levian Hub/Karinderya.json: toggles, shop selections, amounts and the Settings page.
+-- One table = one local slot (the main chunk is near the 200 local limit).
+local Persist = { loading = true, restoring = false, pending = false, queued = false, last = nil, canSave = writefile ~= nil }
+
+function Persist.path() return Config.SaveFolder .. "/" .. Config.SaveFile end
+
+function Persist.read()
+    local d = { toggles = {}, shop = {}, furn = {} }
+    if isfile and readfile then
+        local ok, raw = pcall(function()
+            if isfile(Persist.path()) then return readfile(Persist.path()) end
+        end)
+        if ok and type(raw) == "string" and raw ~= "" then
+            local ok2, t = pcall(function() return HttpService:JSONDecode(raw) end)
+            if ok2 and type(t) == "table" then
+                for k, v in pairs(t) do d[k] = v end
+                Persist.last = raw
+            end
+        end
+    end
+    for _, k in ipairs({ "toggles", "shop", "furn" }) do
+        if type(d[k]) ~= "table" then d[k] = {} end
+    end
+    return d
+end
+Persist.data = Persist.read()
+
+function Persist.write()
+    if not writefile then return end
+    local ok, json = pcall(function() return HttpService:JSONEncode(Persist.data) end)
+    if not ok or json == Persist.last then return end
+    local ok2 = pcall(function()
+        if makefolder and isfolder and not isfolder(Config.SaveFolder) then makefolder(Config.SaveFolder) end
+        writefile(Persist.path(), json)
+    end)
+    if ok2 then Persist.last = json end
+end
+
+function Persist.touch() -- debounced: many changes in a row = one write
+    if Persist.pending then return end
+    Persist.pending = true
+    task.delay(0.5, function()
+        Persist.pending = false
+        Persist.write()
+    end)
+end
+
+function Persist.rec(key, on) -- a feature toggle was switched by the player
+    if Persist.loading or Persist.restoring then return end
+    Persist.data.toggles[key] = on and true or nil
+    Persist.touch()
+end
+
+function Persist.rec2(field, value) -- any single value
+    if Persist.loading or Persist.restoring then return end
+    Persist.data[field] = value
+    Persist.touch()
+end
+
+function Persist.recList(field, set) -- multi dropdown selection (name = true) saved as a sorted list
+    if Persist.loading or Persist.restoring then return end
+    local l = {}
+    for name, v in pairs(set) do
+        if v then l[#l + 1] = tostring(name) end
+    end
+    table.sort(l)
+    Persist.data[field] = l
+    Persist.touch()
+end
+
+function Persist.queueAuto(announce)
+    if Persist.queued then return end
+    local q = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
+    if not q then
+        if announce then notify({ Title = tr("autoexec"), Desc = tr("autoexec_no"), ShowTime = 4 }) end
+        return
+    end
+    local line = string.format('loadstring(game:HttpGet("%s"))()', Config.AutoExecLoader)
+    if pcall(q, line) then
+        Persist.queued = true
+        if announce then notify({ Title = tr("autoexec"), Desc = tr("autoexec_on"), ShowTime = 3 }) end
+    end
+end
+
+function Persist.clearAuto()
+    if clear_teleport_queue then pcall(clear_teleport_queue) end
+    Persist.queued = false
+end
+
+---------------------------- Auto Hop on Staff ----------------------------
+-- wrapped in a function so it uses only one local slot (the main chunk is near the 200 local limit)
+local StaffMod = (function()
+-- Player:GetRoleInGroup works on the client for every player in the server, so no usernames are needed.
+local staffChecked, staffQueue, staffWorker, staffHopping = {}, {}, false, false
+
+local function staffRoleMatch(role)
+    local r = string.lower(role or "")
+    for _, w in ipairs(Config.StaffRoles) do
+        if string.find(r, string.lower(w), 1, true) then return true end
+    end
+    return false
+end
+
+local function staffCheck(plr)
+    for _, n in ipairs(Config.StaffUsers) do
+        if string.lower(n) == string.lower(plr.Name) then return true, "username" end
+    end
+    local ok, role = pcall(function() return plr:GetRoleInGroup(Config.StaffGroup) end)
+    if ok and role and role ~= "Guest" then
+        if staffRoleMatch(role) then return true, role end
+        if Config.StaffMinRank then
+            local ok2, rank = pcall(function() return plr:GetRankInGroup(Config.StaffGroup) end)
+            if ok2 and rank and rank >= Config.StaffMinRank then return true, role .. " #" .. tostring(rank) end
+        end
+    end
+    return false
+end
+
+local function staffHop(name, role)
+    if staffHopping then return end
+    staffHopping = true
+    setStatus(tr("st_staff_hop", name, role))
+    if Persist.data.autoExec then Persist.queueAuto() end -- Settings > Auto Execute: the script restarts after the hop
+    pcall(hopServer)
+    task.delay(15, function() staffHopping = false end) -- still here after 15 s: allow another try
+end
+
+local function autoStaffHop()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and not staffChecked[plr] then
+            staffChecked[plr] = true
+            staffQueue[#staffQueue + 1] = plr
+        end
+    end
+    if staffWorker or #staffQueue == 0 then return end
+    staffWorker = true
+    task.spawn(function()
+        while #staffQueue > 0 and State.Staff do
+            local plr = table.remove(staffQueue, 1)
+            if plr.Parent then
+                local hit, why = staffCheck(plr)
+                if hit then staffHop(plr.Name, why) break end
+            end
+            task.wait(0.15) -- do not flood the group web calls
+        end
+        staffWorker = false
+    end)
+end
+
+local function copyGroupRoles()
+    local ok, res = pcall(function()
+        return game:HttpGet("https://groups.roblox.com/v1/groups/" .. tostring(Config.StaffGroup) .. "/roles")
+    end)
+    local ok2, data = false, nil
+    if ok then ok2, data = pcall(function() return HttpService:JSONDecode(res) end) end
+    if not (ok2 and type(data) == "table" and type(data.roles) == "table") then
+        setStatus(tr("st_staff_fail"))
+        return
+    end
+    local lines = {}
+    for _, r in ipairs(data.roles) do
+        lines[#lines + 1] = string.format("%s (rank %s)", tostring(r.name), tostring(r.rank))
+    end
+    local text = table.concat(lines, "\n")
+    if setclipboard then pcall(setclipboard, text) end
+    setStatus(tr("st_staff_roles", #lines))
+    rawPrint("[Levian Hub] group roles:\n" .. text)
+end
+    return { auto = autoStaffHop, roles = copyGroupRoles }
+end)()
+
 ---------------------------- feature switch ----------------------------
-local didReport = { Take = true, Serve = true, Wash = true, CleanUp = true, Garbage = true, Event = true, Gift = true }
+local didReport = { Take = true, Serve = true, Wash = true, Drink = true, CleanUp = true, Garbage = true, Event = true, Gift = true }
 
 local function setFeature(key, bodyFn, on)
     if on and Active[key] then return end
@@ -1898,6 +2392,11 @@ AboutSec.CreateButton({ Title = tr("copy_discord") }, function()
 end)
 AboutSec.CreateButton({ Title = tr("hop") }, function() task.spawn(hopServer) end)
 AboutSec.CreateButton({ Title = tr("fewest") }, function() task.spawn(fewestServer) end)
+Toggles["Staff"] = AboutSec.CreateToggle({ Title = tr("staff"), Desc = tr("staff_d"), Default = false }, function(on)
+    Persist.rec("Staff", on)
+    setFeature("Staff", StaffMod.auto, on)
+end)
+AboutSec.CreateButton({ Title = tr("staff_roles") }, function() task.spawn(StaffMod.roles) end)
 
 -- ===== Main =====
 local MainPage = Main.CreatePage({ Title = tr("main") })
@@ -1940,11 +2439,13 @@ local Sec = MainPage.CreateSection({ Title = tr("auto") })
 
 local function addToggle(section, key, titleKey, descKey, fn)
     Toggles[key] = section.CreateToggle({ Title = tr(titleKey), Desc = tr(descKey), Default = false }, function(on)
+        Persist.rec(key, on)
         setFeature(key, fn, on)
     end)
 end
 
 Toggles.Farm = Sec.CreateToggle({ Title = tr("farm"), Desc = tr("farm_d"), Default = false }, function(on)
+    Persist.rec("Farm", on)
     if State.Farm == on then return end
     State.Farm = on
     for _, name in ipairs({ "Take", "Serve", "Wash" }) do
@@ -1962,128 +2463,18 @@ end)
 
 addToggle(Sec, "Take", "take", "take_d", autoTakeOrder)
 addToggle(Sec, "Serve", "serve", "serve_d", autoServe)
+addToggle(Sec, "Drink", "drink", "drink_d", autoDrink)
 addToggle(Sec, "Wash", "wash", "wash_d", autoWash)
 addToggle(Sec, "CleanUp", "clean", "clean_d", autoCleanUp)
 addToggle(Sec, "Garbage", "garbage", "garbage_d", autoGarbage)
 addToggle(Sec, "Thief", "thief", "thief_d", autoThief)
-Sec.CreateButton({ Title = "Thief Debug (copy)" }, function()
-    local L = { "-- Levian Hub thief debug" }
-    local function add(x) L[#L + 1] = x end
-    for _, holder in ipairs({ LocalPlayer.Character, LocalPlayer:FindFirstChildOfClass("Backpack") }) do
-        if holder then
-            for _, t in ipairs(holder:GetChildren()) do
-                if t:IsA("Tool") then add("-- tool: " .. t.Name .. " in " .. holder.Name) end
-            end
-        end
-    end
-    local hrp = getHRP()
-    local n = 0
-    for _, b in ipairs(workspace:GetDescendants()) do
-        if b:IsA("BillboardGui") and b.Enabled and n < 40 then
-            for _, d in ipairs(b:GetDescendants()) do
-                local txt = (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text or (d:IsA("ImageLabel") and d.Image) or nil
-                if txt and txt ~= "" then
-                    local pos = guiPosition(b)
-                    n = n + 1
-                    add(string.format("-- billboard %s | %s '%s' vis=%s dist=%s", b:GetFullName(), d.ClassName, tostring(txt), tostring(d.Visible),
-                        (pos and hrp) and tostring(math.floor((pos - hrp.Position).Magnitude)) or "?"))
-                    break
-                end
-            end
-        end
-    end
-    local gui = playerGui()
-    if gui then
-        for _, d in ipairs(gui:GetDescendants()) do
-            if d:IsA("TextLabel") and d.Text ~= "" and matchAny(lower(d.Text), Config.ThiefWords) then
-                add("-- notice: " .. d:GetFullName() .. " | '" .. d.Text .. "' visible=" .. tostring(reallyVisible(d)))
-            end
-        end
-    end
-    -- every NPC: attributes, values, state, all labels / images (enabled or not)
-    local npcs = workspace:FindFirstChild("ClientNPCs")
-    if npcs then
-        local c = 0
-        for _, m in ipairs(npcs:GetChildren()) do
-            c = c + 1
-            if c > 25 then break end
-            local hum = m:FindFirstChildOfClass("Humanoid")
-            local root = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChildWhichIsA("BasePart", true)
-            local attrs = {}
-            for k, v in pairs(m:GetAttributes()) do attrs[#attrs + 1] = k .. "=" .. tostring(v) end
-            add(string.format("-- NPC %s dist=%s walkspeed=%s state=%s attrs=[%s]", m.Name,
-                (root and hrp) and tostring(math.floor((root.Position - hrp.Position).Magnitude)) or "?",
-                hum and tostring(hum.WalkSpeed) or "?", hum and tostring(hum:GetState()) or "?", table.concat(attrs, ", ")))
-            for _, d in ipairs(m:GetDescendants()) do
-                if d:IsA("BillboardGui") then
-                    add("--     billboard " .. d.Name .. " enabled=" .. tostring(d.Enabled))
-                elseif d:IsA("TextLabel") then
-                    add("--     text '" .. d.Text .. "' vis=" .. tostring(d.Visible) .. " (" .. d.Name .. ")")
-                elseif d:IsA("ImageLabel") then
-                    add("--     image " .. d.Image .. " vis=" .. tostring(d.Visible) .. " (" .. d.Name .. ")")
-                elseif d:IsA("ValueBase") then
-                    add("--     value " .. d.Name .. "=" .. tostring(d.Value))
-                end
-            end
-        end
-    end
-    -- humanoid models directly in workspace (a fleeing customer may be moved out of ClientNPCs)
-    for _, m in ipairs(workspace:GetChildren()) do
-        if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") and not isPlayerModel(m) then
-            add("-- workspace humanoid model: " .. m.Name)
-        end
-    end
-    for _, b in ipairs(workspace:GetDescendants()) do
-        if b:IsA("BillboardGui") then
-            for _, n in ipairs(Config.ThiefBillboards) do
-                if lower(b.Name) == lower(n) then
-                    local m = b:FindFirstAncestorOfClass("Model")
-                    add(string.format("-- runaway marker: %s | enabled=%s model=%s isPlayer=%s isMe=%s", b:GetFullName(), tostring(b.Enabled),
-                        m and m:GetFullName() or "nil", tostring(isPlayerModel(m)), tostring(m == LocalPlayer.Character)))
-                end
-            end
-        end
-    end
-    add("-- notice active: " .. tostring(thiefNoticeNow()) .. " | angry found: " .. #findAngry())
-    local text = table.concat(L, "\n")
-    print(text)
-    if setclipboard then setclipboard(text) end
-    notify({ Title = "Thief Debug", Desc = "Copied", ShowTime = 3 })
-end)
-
--- Tools (help adjusting prompt / UI names)
-local Tools = MainPage.CreateSection({ Title = tr("tools") })
-Tools.CreateButton({ Title = "Movement Log (copy)" }, function()
-    flushLog()
-    local text = table.concat(MoveLog.lines, "\n")
-    if setclipboard then setclipboard(text) end
-    notify({ Title = "Movement Log", Desc = writefile and ("File: workspace/" .. Config.MoveLogFile .. " (also copied)") or "writefile not supported (copied)", ShowTime = 6 })
-end)
-Tools.CreateButton({ Title = tr("scan") }, function()
-    local n = 0
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v:IsA("ProximityPrompt") and not isOwnPrompt(v) then
-            n = n + 1
-            rawPrint(string.format("[Levian Hub] Action='%s' Object='%s' Enabled=%s Path=%s",
-                v.ActionText, v.ObjectText, tostring(v.Enabled), v:GetFullName()))
-        end
-    end
-    notify({ Title = "Scan", Desc = tr("scan_done", n), ShowTime = 4 })
-end)
-Tools.CreateButton({ Title = tr("scan_shop") }, function()
-    local n = 0
-    for _, e in ipairs(shopEntries()) do
-        n = n + 1
-        rawPrint(string.format("[Levian Hub] SHOP item='%s' button=%s", e.name, e.btn:GetFullName()))
-    end
-    notify({ Title = tr("shop"), Desc = tr("items_found", n), ShowTime = 3 })
-end)
 
 -- ===== Event =====
 local EventPage = Main.CreatePage({ Title = tr("event") })
 local EventSec = EventPage.CreateSection({ Title = tr("event") })
 addToggle(EventSec, "Event", "ev_toggle", "ev_d", autoEvent)
 addToggle(EventSec, "Gift", "gift", "gift_d", autoGift)
+addToggle(EventSec, "Angpao", "angpao", "angpao_d", autoAngpao)
 
 -- ===== Shop =====
 local ShopPage = Main.CreatePage({ Title = tr("shop") })
@@ -2094,6 +2485,7 @@ ShopDD = ShopSec.CreateDropdown({
     List = allItemNames(),
     Multi = true,
     Search = true,
+    Default = (#Persist.data.shop > 0) and Persist.data.shop or nil,
 }, function(v)
     ShopSelected = {}
     if type(v) == "table" then
@@ -2104,12 +2496,14 @@ ShopDD = ShopSec.CreateDropdown({
     elseif type(v) == "string" then
         ShopSelected[v] = true
     end
+    Persist.recList("shop", ShopSelected)
 end)
 
 ShopSec.CreateButton({ Title = tr("refresh_items") }, function() refreshShopItems() end)
 
-ShopSec.CreateSlider({ Title = tr("amount"), Min = 1, Max = 100, Default = 1 }, function(v)
+ShopSec.CreateSlider({ Title = tr("amount"), Min = 1, Max = 100, Default = tonumber(Persist.data.shopAmount) or 1 }, function(v)
     ShopAmount = math.max(1, math.floor(tonumber(v) or 1))
+    Persist.rec2("shopAmount", ShopAmount)
 end)
 
 addToggle(ShopSec, "Buy", "autobuy", "autobuy_d", autoBuy)
@@ -2123,6 +2517,7 @@ FurnSec.CreateDropdown({
     List = FurnList,
     Multi = true,
     Search = true,
+    Default = (#Persist.data.furn > 0) and Persist.data.furn or nil,
 }, function(v)
     FurnSelected = {}
     if type(v) == "table" then
@@ -2133,14 +2528,60 @@ FurnSec.CreateDropdown({
     elseif type(v) == "string" then
         FurnSelected[v] = true
     end
+    Persist.recList("furn", FurnSelected)
 end)
 
-FurnSec.CreateSlider({ Title = tr("furn_amount"), Min = 1, Max = 10, Default = 1 }, function(v)
+FurnSec.CreateSlider({ Title = tr("furn_amount"), Min = 1, Max = 10, Default = tonumber(Persist.data.furnAmount) or 1 }, function(v)
     FurnAmount = math.max(1, math.floor(tonumber(v) or 1))
+    Persist.rec2("furnAmount", FurnAmount)
 end)
 
 addToggle(FurnSec, "FurnBuy", "furn_ab", "furn_ab_d", autoFurnBuy)
 addToggle(FurnSec, "FurnBuyAll", "furn_all", "furn_all_d", autoFurnBuyAll)
+
+-- ===== Settings =====
+do
+    local SetSec = Main.CreatePage({ Title = tr("settings") }).CreateSection({ Title = tr("settings") })
+    SetSec.CreateToggle({ Title = tr("autoexec"), Desc = tr("autoexec_d"), Default = Persist.data.autoExec == true }, function(on)
+        Persist.rec2("autoExec", on)
+        if on then Persist.queueAuto(not Persist.loading) else Persist.clearAuto() end
+    end)
+    SetSec.CreateToggle({ Title = tr("automin"), Desc = tr("automin_d"), Default = Persist.data.autoMin == true }, function(on)
+        Persist.rec2("autoMin", on)
+    end)
+    SetSec.CreateLabel({ Title = Persist.canSave and tr("save_info", Persist.path()) or tr("save_none") })
+end
+
+-- switches the saved toggles back on (Staff right away, the rest once your restaurant is found)
+function Persist.restore()
+    local n = 0
+    local function setOn(key)
+        if Persist.data.toggles[key] and Toggles[key] and Toggles[key].SetValue and not State[key] then
+            Persist.restoring = true
+            pcall(Toggles[key].SetValue, true)
+            Persist.restoring = false
+            n = n + 1
+            task.wait(0.3)
+        end
+    end
+    task.spawn(function()
+        if not game:IsLoaded() then game.Loaded:Wait() end
+        task.wait(1)
+        setOn("Staff")
+        local t0 = os.clock()
+        while os.clock() - t0 < Config.RestoreWait do
+            local ok, r = pcall(restaurantOf, Target)
+            if ok and r and getHRP() then break end
+            task.wait(1)
+        end
+        local d = Persist.data.toggles
+        if d.Farm and d.Take and d.Serve and d.Wash then setOn("Farm") end
+        for _, key in ipairs(Keys) do
+            if key ~= "Farm" and key ~= "Staff" then setOn(key) end
+        end
+        if n > 0 then notify({ Title = "Levian Hub", Desc = tr("restored", n), ShowTime = 3 }) end
+    end)
+end
 
 -- ===== Anti AFK =====
 if Config.AntiAFK then
@@ -2153,6 +2594,12 @@ if Config.AntiAFK then
             end)
         end)
     end)
+end
+
+Persist.loading = false
+Persist.restore()
+if Persist.data.autoMin == true then
+    task.delay(0.6, function() pcall(Main.SetVisible, false) end)
 end
 
 notify({ Title = "Levian Hub", Desc = tr("loaded"), ShowTime = 3 })
