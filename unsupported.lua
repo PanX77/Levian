@@ -174,14 +174,17 @@ local function copyDiscord()
 	return false
 end
 
+-- nama game diambil sejak awal di latar belakang, bukan saat tombol diklik
+local gameName = "Unknown"
+task.spawn(function()
+	pcall(function()
+		gameName = MarketplaceService:GetProductInfo(PLACE_ID).Name
+	end)
+end)
+
 local function sendWebhook()
 	local req = (syn and syn.request) or (http and http.request) or http_request or request or (fluxus and fluxus.request)
 	if not req then return false end
-
-	local name = "Unknown"
-	pcall(function()
-		name = MarketplaceService:GetProductInfo(PLACE_ID).Name
-	end)
 
 	local payload = {
 		username = "Levian Hub",
@@ -190,7 +193,7 @@ local function sendWebhook()
 			color = 0x9B6BFF,
 			fields = {
 				{name = "Game ID (PlaceId)", value = tostring(PLACE_ID), inline = true},
-				{name = "Game Name", value = tostring(name), inline = true},
+				{name = "Game Name", value = tostring(gameName), inline = true},
 				{name = "Link", value = "https://www.roblox.com/games/" .. tostring(PLACE_ID), inline = false},
 			},
 		}},
@@ -215,6 +218,7 @@ btn.MouseButton1Click:Connect(function()
 	local copied = copyDiscord()
 	if copied then caption.Text = "Discord link copied" end
 	btn.Text = "Sending..."
+	task.wait(0.1) -- beri waktu layar menggambar "Sending..." sebelum mengirim
 
 	if sendWebhook() then
 		env.LevianRequested[PLACE_ID] = true

@@ -1,4 +1,4 @@
--- Levian Hub Intro
+-- Levian Hub Intro v2
 local TweenService = game:GetService("TweenService")
 local TextService = game:GetService("TextService")
 local GuiService = game:GetService("GuiService")
@@ -10,12 +10,35 @@ local function tween(obj, t, props, style, dir)
 	return tw
 end
 
-local parent
-pcall(function() parent = gethui and gethui() end)
-if not parent then
-	pcall(function() parent = game:GetService("CoreGui") end)
+-- Jeda sebelum intro mulai (detik), supaya PC lambat sempat selesai memuat. Ubah ke 0 untuk tanpa jeda.
+local START_DELAY = 0
+task.wait(START_DELAY)
+
+local RunService = game:GetService("RunService")
+local IS_STUDIO = RunService:IsStudio()
+
+-- Tempat GUI: gethui -> CoreGui -> PlayerGui. Di Studio, CoreGui menolak LocalScript,
+-- jadi setiap kandidat dicoba dengan benar-benar memasang parent-nya.
+local function guiRoots()
+	local roots = {}
+	for _, get in ipairs({
+		function() return gethui() end,
+		function() return game:GetService("CoreGui") end,
+		function() return Players.LocalPlayer:WaitForChild("PlayerGui") end,
+	}) do
+		local ok, root = pcall(get)
+		if ok and root then table.insert(roots, root) end
+	end
+	return roots
 end
-if not parent then parent = Players.LocalPlayer:WaitForChild("PlayerGui") end
+
+-- hapus intro lama supaya tidak dobel
+for _, root in ipairs(guiRoots()) do
+	pcall(function()
+		local old = root:FindFirstChild("LevianIntro")
+		if old then old:Destroy() end
+	end)
+end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "LevianIntro"
@@ -23,7 +46,21 @@ gui.IgnoreGuiInset = true
 gui.ResetOnSpawn = false
 gui.DisplayOrder = 999999
 pcall(function() gui.ScreenInsets = Enum.ScreenInsets.None end)
-gui.Parent = parent
+for _, root in ipairs(guiRoots()) do
+	if pcall(function() gui.Parent = root end) then break end
+end
+
+-- jaring pengaman: apa pun yang terjadi, layar intro hilang setelah 15 detik
+task.delay(15, function() pcall(function() gui:Destroy() end) end)
+
+local STOP = "LevianIntroStop"
+local function wait_(t)
+	task.wait(t)
+	if not gui.Parent then error(STOP, 0) end -- diganti intro baru / kena batas 15 detik
+end
+
+
+local function play()
 
 local C_LIGHT = Color3.fromRGB(205, 160, 255)
 local C_DARK = Color3.fromRGB(135, 65, 245)
@@ -75,7 +112,8 @@ edge(UDim2.new(1, -EDGE, 0, 0), UDim2.new(0, EDGE, 1, 0), 180)                  
 for _, e in ipairs(edges) do
 	tween(e, 0.8, {BackgroundTransparency = 0}, Enum.EasingStyle.Sine)
 end
-tween(bg, 0.8, {BackgroundTransparency = 0}).Completed:Wait()
+tween(bg, 0.8, {BackgroundTransparency = 0})
+wait_(0.8)
 
 -- Ukuran layar
 local vp = bg.AbsoluteSize
@@ -85,96 +123,27 @@ if vp.X < 100 or vp.Y < 100 then
 end
 local center = vp / 2
 
--- 2
-local TEXT = "Levian Hub"
+local SOFT = Enum.EasingStyle.Sine
+local INOUT = Enum.EasingDirection.InOut
 local FONT = Enum.Font.GothamBold
-local GAP = 2
+local LEFT, RIGHT, SUB = "Levian", "Hub", "Free Version"
 
+-- Ukuran logo dan tulisan, dikecilkan bersama kalau layar sempit
 local U = math.clamp(math.min(vp.X, vp.Y) / 720, 0.5, 1.5)
-local textSize = math.floor(56 * U)
-
-local function measure(size)
-	local widths, total = {}, 0
-	for i = 1, #TEXT do
-		local w = TextService:GetTextSize(TEXT:sub(i, i), size, FONT, Vector2.new(1000, 1000)).X
-		widths[i] = w
-		total = total + w
-	end
-	total = total + GAP * (#TEXT - 1)
-	return widths, total
+local S = 0.85 * U
+local textSize = math.min(100, math.floor(66 * U))
+local function textWidth(str, size, font)
+	return TextService:GetTextSize(str, size, font, Vector2.new(2000, 1000)).X + 4
 end
-
-local widths, totalW = measure(textSize)
-local maxW = vp.X * 0.88
-if totalW > maxW then
-	textSize = math.max(14, math.floor(textSize * maxW / totalW))
-	widths, totalW = measure(textSize)
+local function totalWidth()
+	-- lebar tulisan kiri dan kanan disamakan supaya logo tetap di tengah
+	local side = math.max(textWidth(LEFT, textSize, FONT), textWidth(RIGHT, textSize, FONT))
+	return 204 * S + 2 * (28 * S + side)
 end
+local fit = math.min(1, vp.X * 0.92 / totalWidth())
+S = S * fit
+textSize = math.max(14, math.floor(textSize * fit))
 
-local labelH = math.floor(textSize * 1.25)
-local letters, baseSizes = {}, {}
-local startX = center.X - totalW / 2
-local x = startX
-for i = 1, #TEXT do
-	local w = widths[i]
-	local l = Instance.new("TextLabel")
-	l.BackgroundTransparency = 1
-	l.Text = TEXT:sub(i, i)
-	l.Font = FONT
-	l.TextSize = textSize
-	l.TextColor3 = Color3.new(1, 1, 1) -- putih supaya warna gradient tampil asli
-	l.TextTransparency = 1
-	l.TextWrapped = false
-	l.TextXAlignment = Enum.TextXAlignment.Center
-	l.TextYAlignment = Enum.TextYAlignment.Center
-	l.AnchorPoint = Vector2.new(0.5, 0.5)
-	l.Size = UDim2.fromOffset(w, labelH)
-	l.Position = UDim2.fromOffset(x + w / 2, center.Y)
-	l.ZIndex = 3
-	l.Parent = bg
-
-	local g = Instance.new("UIGradient")
-	g.Color = ColorSequence.new(
-		colorAt((x - startX) / totalW),
-		colorAt((x + w - startX) / totalW)
-	)
-	g.Parent = l
-
-	letters[i] = l
-	baseSizes[i] = Vector2.new(w, labelH)
-	x = x + w + GAP
-end
-
-local subSize = math.max(12, math.floor(textSize * 0.34))
-local sub = Instance.new("TextLabel")
-sub.BackgroundTransparency = 1
-sub.Text = "Free Version"
-sub.Font = Enum.Font.GothamMedium
-sub.TextSize = subSize
-sub.TextColor3 = Color3.new(1, 1, 1)
-sub.TextTransparency = 1
-sub.TextWrapped = false
-sub.TextXAlignment = Enum.TextXAlignment.Center
-sub.TextYAlignment = Enum.TextYAlignment.Center
-sub.AnchorPoint = Vector2.new(0.5, 0.5)
-local subW = TextService:GetTextSize("Free Version", subSize, Enum.Font.GothamMedium, Vector2.new(1000, 1000)).X + 6
-sub.Size = UDim2.fromOffset(subW, math.floor(subSize * 1.4))
-sub.Position = UDim2.fromOffset(center.X, center.Y + labelH * 0.5 + subSize * 0.9)
-sub.ZIndex = 3
-sub.Parent = bg
-
-for i, l in ipairs(letters) do
-	task.delay(i * 0.08, function()
-		tween(l, 0.45, {TextTransparency = 0}, Enum.EasingStyle.Sine)
-	end)
-end
-task.delay(#letters * 0.08 + 0.1, function()
-	tween(sub, 0.6, {TextTransparency = 0}, Enum.EasingStyle.Sine)
-end)
-task.wait(#letters * 0.08 + 1.1)
-
--- 3
-local S = math.clamp(math.min(vp.X * 0.5 / 204, vp.Y * 0.5 / 275), 0.4, 1.6)
 local GSIZE = 640 * S
 
 local group = Instance.new("Frame")
@@ -270,110 +239,167 @@ bar(96.5, 162.5, 26, 197)      -- H: tegak tengah
 bar(179.5, 186, 26, 178)       -- H: tegak kanan
 bar(96.5, 167, 17, 17, 0)      -- titik tengah
 
--- 4
-local topLeft = Vector2.new(center.X - 102 * S, center.Y - 137.5 * S)
-local Lidx, Hidx = 1, 8
+local function label(str, size, font, anchor, x, y, c1, c2)
+	local l = Instance.new("TextLabel")
+	l.BackgroundTransparency = 1
+	l.Text = str
+	l.Font = font
+	l.TextSize = size
+	l.TextColor3 = Color3.new(1, 1, 1)
+	l.TextTransparency = 1
+	l.TextWrapped = false
+	l.TextXAlignment = Enum.TextXAlignment.Center
+	l.AnchorPoint = Vector2.new(anchor, 0.5)
+	l.Size = UDim2.fromOffset(textWidth(str, size, font), math.floor(size * 1.3))
+	l.Position = UDim2.fromOffset(x, y)
+	l.ZIndex = 3
+	l.Parent = bg
+	local g = Instance.new("UIGradient")
+	g.Color = ColorSequence.new(c1, c2)
+	g.Parent = l
+	return l
+end
 
-tween(sub, 0.5, {TextTransparency = 1}, Enum.EasingStyle.Sine)
-for i, l in ipairs(letters) do
-	if i ~= Lidx and i ~= Hidx then
-		tween(l, 0.7, {TextTransparency = 1}, Enum.EasingStyle.Sine)
+local gap = 102 * S + 28 * S -- setengah lebar logo + jarak
+local slide = 40 * S
+-- mulai sedikit lebih dekat ke logo, lalu bergeser keluar
+local left = label(LEFT, textSize, FONT, 1, center.X - gap + slide, center.Y, C_LIGHT, colorAt(0.5))
+local right = label(RIGHT, textSize, FONT, 0, center.X + gap - slide, center.Y, colorAt(0.5), C_DARK)
+local subSize = math.max(12, math.floor(textSize * 0.36))
+local subY = center.Y + 137.5 * S + subSize * 1.2
+local sub = label(SUB, subSize, Enum.Font.GothamMedium, 0.5, center.X, subY + 14 * S, Color3.fromRGB(255, 204, 0), Color3.fromRGB(255, 236, 110)) -- kuning cerah
+
+-- 1. logo LH tergambar: tiap batang tumbuh dari ujungnya
+local function grow(i, delayTime, dur)
+	local f = bars[i].frame
+	local pos, size = f.Position, f.Size
+	local vertical = size.Y.Offset > size.X.Offset
+	if i == 5 then
+		f.Size = UDim2.fromOffset(0, 0)
+	elseif vertical then -- tumbuh dari atas ke bawah
+		f.Size = UDim2.fromOffset(size.X.Offset, size.X.Offset)
+		f.Position = UDim2.fromOffset(pos.X.Offset, pos.Y.Offset - (size.Y.Offset - size.X.Offset) / 2)
+	else -- garis horizontal: dari kiri ke kanan
+		f.Size = UDim2.fromOffset(size.Y.Offset, size.Y.Offset)
+		f.Position = UDim2.fromOffset(pos.X.Offset - (size.X.Offset - size.Y.Offset) / 2, pos.Y.Offset)
+	end
+	task.delay(delayTime, function()
+		tween(f, dur, {Position = pos, Size = size}, Enum.EasingStyle.Cubic, INOUT)
+		tween(f, 0.3, {BackgroundTransparency = 0}, SOFT, INOUT)
+		tween(bars[i].stroke, dur, {Transparency = 0.7}, SOFT, INOUT)
+	end)
+end
+grow(1, 0.0, 0.7)  -- L turun
+grow(2, 0.35, 0.7) -- garis mengalir ke kanan
+grow(3, 0.6, 0.7)  -- H tengah
+grow(4, 0.75, 0.7) -- H kanan
+grow(5, 1.25, 0.35) -- titik
+wait_(1.4)
+for _, g in ipairs(glows) do
+	tween(g, 0.8, {BackgroundTransparency = 0.88}, SOFT, INOUT)
+end
+
+-- 2. tulisan di kiri, kanan, dan bawah
+tween(left, 0.7, {TextTransparency = 0, Position = UDim2.fromOffset(center.X - gap, center.Y)}, Enum.EasingStyle.Cubic)
+tween(right, 0.7, {TextTransparency = 0, Position = UDim2.fromOffset(center.X + gap, center.Y)}, Enum.EasingStyle.Cubic)
+wait_(0.4)
+tween(sub, 0.6, {TextTransparency = 0, Position = UDim2.fromOffset(center.X, subY)}, Enum.EasingStyle.Cubic)
+wait_(2)
+
+-- 3. tulisan memudar
+for _, l in ipairs({left, right, sub}) do
+	tween(l, 0.6, {TextTransparency = 1}, SOFT, INOUT)
+end
+wait_(0.65)
+
+-- 4. logo pindah ke posisi tombol UI
+-- 5
+-- Hanya di Studio: tombol tiruan supaya titik pendaratan logo terlihat (game asli tidak terpengaruh)
+if IS_STUDIO then
+	local pg = Players.LocalPlayer:WaitForChild("PlayerGui")
+	if not pg:FindFirstChild("LevianUI Toggle") then
+		local t = Instance.new("ScreenGui")
+		t.Name = "LevianUI Toggle"
+		t.ResetOnSpawn = false
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 40, 0, 40)
+		b.Position = UDim2.new(0, 10, 0.4, 0)
+		b.BackgroundColor3 = Color3.fromRGB(255, 204, 0) -- warna tombol asli LevianUI
+		b.TextColor3 = Color3.new(0, 0, 0)
+		b.Font = Enum.Font.GothamBold
+		b.Text = "X"
+		b.TextSize = 20
+		b.Parent = t
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0.5, 0)
+		c.Parent = b
+		t.Parent = pg
+		task.delay(8, function() t:Destroy() end)
 	end
 end
-task.wait(0.25)
 
-local targetTextSize = math.floor(75 * S)
-local ratio = targetTextSize / textSize
-local MOVE_T = 1.5
-local move = TweenInfo.new(MOVE_T, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
-
-TweenService:Create(letters[Lidx], move, {
-	Position = UDim2.fromOffset(topLeft.X + 13 * S, topLeft.Y + 92 * S),
-	TextSize = targetTextSize,
-	Size = UDim2.fromOffset(baseSizes[Lidx].X * ratio, baseSizes[Lidx].Y * ratio),
-}):Play()
-TweenService:Create(letters[Hidx], move, {
-	Position = UDim2.fromOffset(topLeft.X + 138 * S, topLeft.Y + 175 * S),
-	TextSize = targetTextSize,
-	Size = UDim2.fromOffset(baseSizes[Hidx].X * ratio, baseSizes[Hidx].Y * ratio),
-}):Play()
-
-task.wait(MOVE_T * 0.55)
-local SOFT = Enum.EasingStyle.Sine
-tween(letters[Lidx], 0.9, {TextTransparency = 1}, SOFT, Enum.EasingDirection.InOut)
-tween(letters[Hidx], 0.9, {TextTransparency = 1}, SOFT, Enum.EasingDirection.InOut)
-for _, b in ipairs(bars) do
-	tween(b.frame, 0.9, {BackgroundTransparency = 0}, SOFT, Enum.EasingDirection.InOut)
-	tween(b.stroke, 0.9, {Transparency = 0.7}, SOFT, Enum.EasingDirection.InOut)
+-- Cari tombol "LevianUI Toggle" yang sebenarnya lalu mendarat tepat di situ
+local function findFab()
+	for _, root in ipairs(guiRoots()) do
+		local ok, btn = pcall(function()
+			local g = root:FindFirstChild("LevianUI Toggle")
+			return g and g:FindFirstChildWhichIsA("GuiButton")
+		end)
+		if ok and btn and btn.AbsoluteSize.X > 0 then return btn end
+	end
+	return nil
 end
-for _, g in ipairs(glows) do
-	tween(g, 1.1, {BackgroundTransparency = 0.88}, SOFT, Enum.EasingDirection.InOut)
+local t0 = os.clock()
+local fab = findFab()
+while not fab and os.clock() - t0 < 1.5 do
+	wait_(0.1)
+	fab = findFab()
 end
-task.wait(MOVE_T * 0.45 + 0.5)
 
-for _, g in ipairs(glows) do
-	TweenService:Create(g, TweenInfo.new(0.7, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, 1, true), {
-		BackgroundTransparency = 0.78,
-	}):Play()
+local fabCenter, fabSize = nil, 40
+if fab then
+	fabSize = fab.AbsoluteSize.X
+	-- dikurangi posisi bg supaya selisih inset / notch ikut terhitung
+	fabCenter = fab.AbsolutePosition + fab.AbsoluteSize / 2 - bg.AbsolutePosition
+else
+	local inset = Vector2.new(0, 36)
+	pcall(function() inset = GuiService:GetGuiInset() end)
+	fabCenter = Vector2.new(10 + 20, inset.Y + 0.4 * (vp.Y - inset.Y) + 20)
 end
-task.wait(1.5)
+local endScale = fabSize / (560 * S) -- lingkaran logo jadi seukuran tombol
 
--- 5
-local inset = Vector2.new(0, 36)
-pcall(function()
-	local tl = GuiService:GetGuiInset()
-	inset = tl
-end)
-local fabCenter = Vector2.new(10 + 20, inset.Y + 0.4 * (vp.Y - inset.Y) + 20)
-local endScale = 40 / GSIZE
-
-local fly = TweenInfo.new(1.4, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
+local fly = TweenInfo.new(1.0, Enum.EasingStyle.Quart, Enum.EasingDirection.InOut)
 TweenService:Create(group, fly, {Position = UDim2.fromOffset(fabCenter.X, fabCenter.Y)}):Play()
 TweenService:Create(gscale, fly, {Scale = endScale}):Play()
 
-tween(circle, 0.9, {BackgroundTransparency = 0}, SOFT, Enum.EasingDirection.InOut)
+tween(circle, 0.6, {BackgroundTransparency = 0}, SOFT, Enum.EasingDirection.InOut)
+-- latar memudar saat logo terbang, game mulai terlihat
+bg.Active = false
+tween(bg, 0.9, {BackgroundTransparency = 1}, SOFT, Enum.EasingDirection.InOut)
+for _, e in ipairs(edges) do
+	tween(e, 0.9, {BackgroundTransparency = 1}, SOFT, Enum.EasingDirection.InOut)
+end
 for _, g in ipairs(glows) do
-	tween(g, 0.6, {BackgroundTransparency = 1}, SOFT)
+	tween(g, 0.4, {BackgroundTransparency = 1}, SOFT)
 end
 for _, b in ipairs(bars) do
-	tween(b.stroke, 0.6, {Transparency = 1}, SOFT)
+	tween(b.stroke, 0.4, {Transparency = 1}, SOFT)
 end
 
-task.wait(1.45)
-
--- 6
-local function fabExists()
-	local getters = {
-		function() return gethui() end,
-		function() return game:GetService("CoreGui") end,
-		function() return Players.LocalPlayer:FindFirstChild("PlayerGui") end,
-	}
-	for _, get in ipairs(getters) do
-		local ok, root = pcall(get)
-		if ok and root and root:FindFirstChild("LevianUI Toggle") then
-			return true
-		end
-	end
-	return false
-end
-
-local t0 = os.clock()
-while not fabExists() and os.clock() - t0 < 4 do
-	task.wait(0.1)
-end
-task.wait(0.15)
+wait_(1.05)
 
 -- 7
-local FADE_T = 1.1
-local FADE = Enum.EasingDirection.InOut
-tween(bg, FADE_T, {BackgroundTransparency = 1}, SOFT, FADE)
-for _, e in ipairs(edges) do
-	tween(e, FADE_T, {BackgroundTransparency = 1}, SOFT, FADE)
-end
 local LOGO_FADE_T = 0.45
 tween(circle, LOGO_FADE_T, {BackgroundTransparency = 1}, SOFT, Enum.EasingDirection.Out)
 for _, b in ipairs(bars) do
 	tween(b.frame, LOGO_FADE_T, {BackgroundTransparency = 1}, SOFT, Enum.EasingDirection.Out)
 end
-task.wait(FADE_T + 0.1)
-gui:Destroy()
+wait_(LOGO_FADE_T + 0.05)
+
+end -- play
+
+local ok, err = pcall(play)
+pcall(function() gui:Destroy() end)
+if not ok and err ~= STOP then
+	warn("[LevianIntro] " .. tostring(err))
+end
