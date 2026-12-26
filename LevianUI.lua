@@ -703,8 +703,8 @@ function Library.CreateMain(...)
 
 	local side = new("ScrollingFrame", {
 		BackgroundColor3 = Theme.Panel,
-		Position = UDim2.new(1, -138, 0, 94),
-		Size = UDim2.new(0, 130, 1, -120),
+		Position = UDim2.new(0, 8, 0, 94),
+		Size = UDim2.new(0, 130, 1, -102),
 		ScrollBarThickness = 2,
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -716,14 +716,14 @@ function Library.CreateMain(...)
 
 	local content = new("Frame", {
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0, 8, 0, 88),
-		Size = UDim2.new(1, -152, 1, -108),
+		Position = UDim2.new(0, 146, 0, 88),
+		Size = UDim2.new(1, -154, 1, -108),
 	}, win)
 
 	local searchBox = new("TextBox", {
 		Name = "LevianSearch",
 		BackgroundColor3 = Theme.Panel,
-		Position = UDim2.new(0, 8, 0, 44),
+		Position = UDim2.new(0, 146, 0, 44),
 		Size = UDim2.new(1, -154, 0, 36),
 		PlaceholderText = "Search...",
 		PlaceholderColor3 = Theme.SubText,
@@ -796,7 +796,7 @@ function Library.CreateMain(...)
 		local card = new("Frame", {
 			Name = "LevianProfile",
 			BackgroundColor3 = Theme.Panel,
-			Position = UDim2.new(1, -138, 0, 44),
+			Position = UDim2.new(0, 8, 0, 44),
 			Size = UDim2.new(0, 130, 0, 42),
 			Active = true,
 		}, win)
