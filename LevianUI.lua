@@ -344,7 +344,7 @@ local BACKGROUNDS = { -- Bg, Panel, Element, Off
 	Black = { { 8, 8, 9 }, { 16, 16, 18 }, { 26, 26, 30 }, { 56, 56, 64 } },
 }
 local ACCENTS = { "#FFCC00", "#00D6FF", "#7AA2F7", "#EB4650", "#3CD278", "#FF69B4" }
-local DEFAULTS = { theme = "Soft", accent = "#7AA2F7", bg = "", bgOpacity = 60 }
+local DEFAULTS = { theme = "Soft", accent = "#7AA2F7", bg = "", bgOpacity = 60, shortcut = "Alt", shortcutDisabled = true }
 local settings = {}
 for k, v in pairs(DEFAULTS) do
 	settings[k] = v
@@ -614,6 +614,11 @@ function Library.CreateMain(...)
 	local spec = norm(args(Library, ...))
 
 	loadSettings()
+	if settings.shortcut ~= "Alt" and not pcall(function()
+		return Enum.KeyCode[settings.shortcut]
+	end) then
+		settings.shortcut = "Alt"
+	end
 	for k, v in pairs(buildColors()) do
 		Theme[k] = v
 	end
@@ -992,21 +997,38 @@ function Library.CreateMain(...)
 		end
 	end)
 
-	-- PC only: tap Alt to open or close. Alt combined with another key (Alt+Tab etc.) is ignored.
+	-- PC only: a key opens or closes the window. By default a tap on Alt (Alt combined with another key, like Alt+Tab,
+	-- is ignored). The key can be changed, or the shortcut turned off, in Settings.
 	local altDown = false
+	local captureKey = nil -- set by the settings panel while it waits for the new shortcut key
 	local function isAlt(i)
 		return i.KeyCode == Enum.KeyCode.LeftAlt or i.KeyCode == Enum.KeyCode.RightAlt
 	end
-	UserInputService.InputBegan:Connect(function(i)
-		if i.UserInputType == Enum.UserInputType.Keyboard then
+	local function toggleByShortcut()
+		if not settings.shortcutDisabled and gui.Parent and not UserInputService:GetFocusedTextBox() then
+			setVisible(not (shown and win.Visible))
+		end
+	end
+	UserInputService.InputBegan:Connect(function(i, processed)
+		if i.UserInputType ~= Enum.UserInputType.Keyboard then
+			return
+		end
+		if captureKey then
+			altDown = false
+			captureKey(i)
+			return
+		end
+		if settings.shortcut == "Alt" then
 			altDown = isAlt(i)
+		elseif not processed and i.KeyCode.Name == settings.shortcut then
+			toggleByShortcut()
 		end
 	end)
 	UserInputService.InputEnded:Connect(function(i)
 		if altDown and isAlt(i) then
 			altDown = false
-			if gui.Parent and not UserInputService:GetFocusedTextBox() then
-				setVisible(not (shown and win.Visible))
+			if settings.shortcut == "Alt" then
+				toggleByShortcut()
 			end
 		end
 	end)
@@ -1362,6 +1384,78 @@ function Library.CreateMain(...)
 		end)
 	end
 
+	-- shortcut: tap the key button, then press the new key (Esc cancels); the Disable switch turns the shortcut off
+	local keyBox = group("Open / close shortcut (PC)", 80)
+	keyBox.Visible = UserInputService.KeyboardEnabled ~= false -- no keyboard (phone): nothing to set
+	local onKeyTap
+	local keyBtn = button(keyBox, "", UDim2.new(0, 10, 0, 34), UDim2.new(1, -126, 0, 36), function()
+		onKeyTap()
+	end)
+	keyBtn.TextColor3 = Theme.Accent
+	keyBtn.TextTruncate = Enum.TextTruncate.AtEnd
+	local offLabel = label(keyBox, "Disable", 12, Theme.SubText)
+	offLabel.Position, offLabel.Size, offLabel.TextXAlignment = UDim2.new(1, -112, 0, 34), UDim2.new(0, 48, 0, 36), Enum.TextXAlignment.Right
+	local offTrack = new("Frame", {
+		Name = "ShortcutOff",
+		BackgroundColor3 = Theme.Off,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -10, 0, 52),
+		Size = UDim2.new(0, 46, 0, 24),
+	}, keyBox)
+	corner(offTrack, 12)
+	local offKnob = new("Frame", {
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		Size = UDim2.new(0, 20, 0, 20),
+		Position = UDim2.new(0, 2, 0.5, -10),
+	}, offTrack)
+	corner(offKnob, 10)
+	local offHit = new("TextButton", { BackgroundTransparency = 1, Text = "", Size = UDim2.new(1, 0, 1, 0) }, offTrack)
+	local listenId = 0
+	local function showShortcut()
+		keyBtn.Text = captureKey and "Press a key..." or ("Key: " .. settings.shortcut)
+		tween(offTrack, { BackgroundColor3 = settings.shortcutDisabled and Theme.Accent or Theme.Off })
+		tween(offKnob, { Position = settings.shortcutDisabled and UDim2.new(0, 24, 0.5, -10) or UDim2.new(0, 2, 0.5, -10) })
+	end
+	local function stopListening()
+		captureKey = nil
+		listenId += 1
+		showShortcut()
+	end
+	onKeyTap = function()
+		if captureKey then
+			stopListening() -- tapped again: cancel
+			return
+		end
+		listenId += 1
+		local id = listenId
+		captureKey = function(i)
+			if i.KeyCode == Enum.KeyCode.Escape then
+				stopListening()
+				return
+			end
+			if i.KeyCode == Enum.KeyCode.Unknown then
+				return
+			end
+			settings.shortcut = isAlt(i) and "Alt" or i.KeyCode.Name
+			saveSettings()
+			stopListening()
+			say("Shortcut: " .. settings.shortcut)
+		end
+		showShortcut()
+		task.delay(10, function()
+			if captureKey and id == listenId then
+				stopListening() -- nothing pressed
+			end
+		end)
+	end
+	offHit.MouseButton1Click:Connect(function()
+		settings.shortcutDisabled = not settings.shortcutDisabled
+		saveSettings()
+		showShortcut()
+		say(settings.shortcutDisabled and "Shortcut disabled" or ("Shortcut on: " .. settings.shortcut))
+	end)
+	showShortcut()
+
 	local bgBox = group("Background (PNG, JPG, GIF, WEBP link)", 106)
 	local bgInput = input(bgBox, "BgLink", "Paste Discord or image link", settings.bg, UDim2.new(0, 10, 0, 30), UDim2.new(1, -20, 0, 32))
 	button(bgBox, "Apply", UDim2.new(0, 10, 0, 68), UDim2.new(0, 60, 0, 32), function()
@@ -1418,6 +1512,7 @@ function Library.CreateMain(...)
 		end
 		hexInput.Text, bgInput.Text = settings.accent, ""
 		opacity.Text = settings.bgOpacity .. "%"
+		stopListening()
 		recolor()
 		setBackground("") -- also cancels a download that is still running
 		if clearFiles() then
