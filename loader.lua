@@ -4,6 +4,7 @@
 local base = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/"
 local games = {
 	[2753915549] = "bf.lua", -- Blox Fruits Sea 1
+	[85211729168715] = "bf.lua", -- Blox Fruits Sea 1
 	[4442272183] = "bf.lua", -- Sea 2
 	[79091703265657] = "bf.lua", -- Sea 2 new
 	[7449423635] = "bf.lua", -- Sea 3
