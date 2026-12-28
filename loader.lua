@@ -53,6 +53,7 @@ local games = {
 	[142823291] = "MM2.lua", -- Murder Mystery 2
 	[205224386] = "HideSeek.lua", -- Hide and Seek Extreme
 	[122446657157717] = "SA.lua", -- Sniper Arena
+	[74424488747487] = "SA.lua", -- Sniper Arena mobile
 	[126042865144779] = "SA.lua", -- Sniper Arena Arcade
 	[81864505280935] = "SA.lua", -- Sniper Arena GunGmae
 	[100408391741219] = "SA.lua", -- Sniper Arena Grapple
