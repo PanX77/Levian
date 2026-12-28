@@ -26,7 +26,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     local zerohub = {
         Version = "1.0.1",
         Title = "Levian Hub",
-        ConfigFolder = "Levian Hub/hyper_configs",
+        ConfigFolder = "Levian Hub/bowarena_configs",
         Connections = {},
         LastPhase = "BOOT",
         FrameCount = 0,
@@ -239,7 +239,7 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     local Window = LevianUI.CreateMain({
         Title = "Levian Hub",
-        Desc = " | Hypershot",
+        Desc = " | Bow Arena",
     })
 
     local function notify(title, content, duration)
@@ -468,8 +468,8 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
     end
 
     -- [NPC-BEGIN]
-    --[[ ===== Entity targets (Hyper) =====
-    Di Hyper Player.Character selalu nil. Semua karakter (pemain asli, bot, dan kita sendiri) adalah "entity":
+    --[[ ===== Entity targets (Bow Arena) =====
+    Di Bow Arena Player.Character selalu nil. Semua karakter (pemain asli, bot, dan kita sendiri) adalah "entity":
     Model ber-Humanoid di Workspace.Entities. Bot bernama <Nama>__Bot (atribut Bot=true).
     - Tim: atribut Team pada model (1/2) dibandingkan dengan atribut Team pada Player kita.
     - Dilewati: entity kita sendiri, avatar lobby (MenuCharacter/LobbyCharacter), mayat (CorpseClone), folder IgnoreThese.
@@ -1592,12 +1592,12 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
             end)
         end
     })
-    --==Entity / Bot (Hyper)==--
+    --==Entity / Bot (Bow Arena)==--
     Tabs.Combat:Section({ Title = "Targets" })
 
     registerToggle(Tabs.Combat, "NPCTarget", {
         Title = "Target Entity / Bot",
-        Desc = "Musuh di Hypershot = entity di Workspace.Entities",
+        Desc = "Enemies in Bow Arena = entities in Workspace.Entities",
         Value = true,
     })
 
@@ -2493,9 +2493,9 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
 
     -- Auto Execute & Auto Minimize (disimpan di Levian Hub/rivals_configs/session.json)
     local SESSION_DIR = "Levian Hub"
-    local SESSION_FILE = SESSION_DIR .. "/hyper_session.json"
+    local SESSION_FILE = SESSION_DIR .. "/bowarena_session.json"
     local canSessionFS = type(writefile) == "function" and type(readfile) == "function" and type(isfile) == "function"
-    local AUTOEXEC_SOURCE = 'local ok, src = pcall(game.HttpGet, game, "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/Hyper.lua") local fn = ok and type(src) == "string" and loadstring(src) if fn then fn() else warn("[LevianHub] Auto Execute: gagal memuat Hyper.lua (" .. tostring(src):sub(1, 80) .. ")") end' -- ganti jika URL script berbeda
+    local AUTOEXEC_SOURCE = 'local ok, src = pcall(game.HttpGet, game, "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/BowArena.lua") local fn = ok and type(src) == "string" and loadstring(src) if fn then fn() else warn("[LevianHub] Auto Execute: failed to load BowArena.lua (" .. tostring(src):sub(1, 80) .. ")") end' -- ganti jika URL script berbeda
     local queueTeleport = queue_on_teleport or (syn and syn.queue_on_teleport) or (fluxus and fluxus.queue_on_teleport)
     local autoExecQueued = false
 
@@ -3099,8 +3099,8 @@ local globalEnv = (type(getgenv) == "function" and getgenv()) or _G
         end
     end)
 
-    logEvent( "Levian Hub | Hypershot loaded", zerohub.Version)
-    notify("Levian Hub", "Hypershot loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
+    logEvent( "Levian Hub | Bow Arena loaded", zerohub.Version)
+    notify("Levian Hub", "Bow Arena loaded (" .. (IsMobile and "Mobile" or "PC") .. ")", Minimize)
 
     if zerohub.Toggles.AutoMinimize then
         task.delay(1, function()
