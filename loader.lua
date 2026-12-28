@@ -66,6 +66,7 @@ local games = {
 	[119259569670784] = "SA.lua", -- Sniper Arena arcade andro?
 	[90568084448279] = "Fps.lua", -- One Tap
 	[136801880565837] = "Flick.lua", -- [FPS] Flick
+	[99125759083858] = "BowArena.lua", -- Bow Arena
 }
 
 
