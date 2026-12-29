@@ -1909,7 +1909,7 @@ FS.CreateSlider({ Title = "Loop delay (seconds)", Min = 0.05, Max = 1, Default =
 
 local EventPage = Main:CreatePage({ Page_Name = "Events", Page_Title = "Events" })
 
-local EV = EventPage.CreateSection("Halloween Event")
+local EV = EventPage.CreateSection("Event")
 lblEvent = EV.CreateLabel("Event: idle")
 EV.CreateToggle({ Title = "Auto join event", Default = F.AutoEvent }, function(v)
 	F.AutoEvent = v
