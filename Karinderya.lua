@@ -21,14 +21,18 @@ local Config = {
 
     -- ONLY these foods are picked up (ActionText must CONTAIN one of these words).
     -- "Silog" matches HungSilog / HotSilog / BangSilog, "Tocilog" is spelled differently (no "silog" inside), "Lugaw" matches LugawPlain / LugawGoto, ...
-    -- food slots (Workspace.<Restaurant>.Serve.<n>) that are traps: pressing them gets you kicked for "unusual movement"
-    TrapSlots = { ["13"] = true },
+    -- Food slot Serve.<n> belongs to Table<n>. Tables 13-23 stand inside the extensions (seen in the logs). While that
+    -- extension is still LOCKED, the food shown at its slot is bait: pressing it gets you kicked for "unusual movement".
+    -- Once the extension is open the slot is real food. The script checks this live (Sched.trapSlots).
+    SlotExtension = { ["13"] = 2, ["14"] = 2, ["15"] = 2, ["16"] = 1, ["17"] = 1, ["18"] = 4, ["19"] = 4,
+        ["20"] = 5, ["21"] = 5, ["22"] = 5, ["23"] = 5 },
+    TrapSlots = {},        -- extra food slots that are ALWAYS treated as bait, e.g. { ["13"] = true }
     AntiAFK = true,        -- stops the idle kick (20 min)
     AnyCooked = true,      -- true = every prompt under Serve.<n>.Cooked_* counts as food (names no longer matter)
     Food = { "Lugaw", "Silog", "Tocilog", "Lutong", "Pasta", "Prito", "Gulay", "Seafood" },
 
-    -- Prompts containing these words are always ignored (buy prompts, trap prompts)
-    Exclude = { "buy", "purchase", "crispypata", "crispy pata" },
+    -- Prompts containing these words are always ignored (buy prompts). CrispyPata is a real food: it is no longer listed.
+    Exclude = { "buy", "purchase" },
 
     -- "Teleport" (instant) or "Walk"
     MoveMode = "Teleport",
@@ -1253,13 +1257,50 @@ local function isFoodName(name)
     return false
 end
 
+-- Food slots (as strings, "13") whose table sits in an extension that is not open yet = bait. Looked up at most every 2 s.
+-- Open = the ExtensionN model exists and ToRemoveN has no enabled Repair prompt (the same layout the Cook BBQ safeguard uses).
+function Sched.trapSlots()
+    local c = Sched.trapCache
+    if c and os.clock() - c.t < 2 then return c.set end
+    local set, why = {}, {}
+    local rest = restaurantOf(Target)
+    if rest then
+        local have, broken = {}, {}
+        for _, ch in ipairs(rest:GetChildren()) do
+            local ln = lower(ch.Name)
+            local n = tonumber(ln:match("^extension(%d+)$"))
+            if n then have[n] = true end
+            local r = tonumber(ln:match("^toremove(%d+)$"))
+            if r then
+                for _, d in ipairs(ch:GetDescendants()) do
+                    if d:IsA("ProximityPrompt") and lower(d.ActionText) == "repair" and d.Enabled then broken[r] = true break end
+                end
+            end
+        end
+        for slot, k in pairs(Config.SlotExtension) do
+            if broken[k] or not have[k] then set[slot] = true why[#why + 1] = slot end
+        end
+    else
+        for slot in pairs(Config.SlotExtension) do set[slot] = true end -- restaurant unknown: stay safe
+    end
+    for slot, v in pairs(Config.TrapSlots) do if v then set[slot] = true end end
+    table.sort(why, function(a, b) return tonumber(a) < tonumber(b) end)
+    local key = table.concat(why, ",")
+    if Sched.trapKey ~= key then
+        Sched.trapKey = key
+        logLine("SERVE bait slots (extension still locked): " .. (key ~= "" and key or "none"))
+    end
+    Sched.trapCache = { t = os.clock(), set = set }
+    return set
+end
+
 -- real food prompts live in  <Restaurant>.Serve.<n>.Cooked_<Food>.<part>  (anti trap prompts)
 local function isRealFood(p)
     local inServe, inCooked = false, false
     local cur = p.Parent
     while cur and cur ~= workspace do
         if cur.Name == "Serve" then inServe = true end
-        if cur.Parent and cur.Parent.Name == "Serve" and Config.TrapSlots[cur.Name] then return false end
+        if cur.Parent and cur.Parent.Name == "Serve" and Sched.trapSlots()[cur.Name] then return false end
         if string.find(lower(cur.Name), "^cooked_") then inCooked = true end
         cur = cur.Parent
     end
@@ -1268,6 +1309,8 @@ end
 
 -- real Serve prompts live on the dining tables:  DiningPlot*.Table<N>....Serve<seat>
 local function isRealServe(p)
+    local tbl = tableOf(p)
+    if tbl and Sched.trapSlots()[tbl] then return false end -- a table of a locked extension has no customers
     local cur = p.Parent
     while cur and cur ~= workspace do
         if string.find(lower(cur.Name), "^diningplot") then return true end
