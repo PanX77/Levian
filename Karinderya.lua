@@ -1,4 +1,4 @@
---// Levian Hub - Restaurant
+--// Levian Hub - Karinderya
 --// UI: LevianUI.lua
 
 local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"))()
@@ -47,11 +47,15 @@ local Config = {
 
     -- Work order when the restaurant is busy (lower number goes first). Drink and Wash step aside while a
     -- customer order or food is waiting, but never longer than Starve seconds (then they take one turn anyway).
-    Priority = { Take = 1, Serve = 2, Wash = 3, Drink = 4 },
+    Priority = { Thief = 0, Take = 1, Cook = 1.5, Serve = 2, Garbage = 2.5, Wash = 3, Drink = 4 },
     Starve = { Drink = 15, Wash = 6 },
     WashBurst = 9,           -- when Wash gets its turn it keeps washing for up to this many seconds (while dishes remain)
     DrinkInterval = 8,       -- minimum seconds between two chiller visits (requests pile up, one visit gives them all)
     DrinkNoStockWait = 45,   -- the drink that was asked for is out of stock: do not reopen the chiller for this long
+    CookExtension = 3,       -- Auto Cook BBQ works only when this extension is open (the Grill is inside Extension3)
+    CookMaxPress = 4,        -- presses per visit (the grill has 4 slots)
+    CookPressWait = 1.5,     -- seconds to wait for a new CookingSlot after a press before counting it as failed
+    CookRetry = 4,           -- seconds before the grill is tried again after a failed press
     ServeStack = 3,          -- foods picked up before delivering (set to how many your character can carry)
     HeldTimeout = 25,        -- food in hand that nobody takes for this many seconds counts as "nobody wants it"
     DropFood = true,         -- nobody wants the food in hand (customer left): reset the character to get rid of it, otherwise Wash stays blocked
@@ -184,7 +188,7 @@ local Config = {
     },
 
     -- Auto Stop Thief: hit customers who run off without paying
-    ThiefTools = { "Pan", "Spatula" },       -- tool names in your inventory
+    ThiefTools = { "Pan" },       -- tool names in your inventory
     ThiefWords = { "stole", "ran off", "without paying" }, -- on-screen notice
     ThiefBillboards = { "runaway" },         -- BillboardGui name above a fleeing customer (seen with the debug button)
     ThiefMax = 250,                          -- max distance (studs) to the angry customer
@@ -209,7 +213,7 @@ local Config = {
 --------------------------- language ---------------------------
 local Strings = {
     en = {
-        about = "About Us", main = "Main", event = "Event", shop = "Shop",
+        about = "About Us", main = "Main", event = "Event", event_group = "Christmas Event", shop = "Shop",
         copy_discord = "Copy Discord", discord = "Discord", discord_copied = "Discord link copied",
         hop = "Hop Server", fewest = "Fewest Server", server = "Server",
         hop_none = "No other server found", fewest_none = "No quiet server found",
@@ -225,7 +229,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Picks up trash instantly, presses Throw until it disappears",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Open Santa Gift", gift_d = "Only Open Gift (Santa Gifts) prompts",
-        st_serve_carry = "Carrying %d foods, delivering", st_wash_held = "Still carrying %d food(s): serving before washing", st_food_drop = "Nobody wants %s (%s): resetting the character", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", aimcam = "Aim Camera", aimcam_d = "Turns the camera toward the prompt before pressing it (a prompt outside the view is often ignored)", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles",
+        st_serve_carry = "Carrying %d foods, delivering", st_wash_held = "Still carrying %d food(s): serving before washing", st_food_drop = "Nobody wants %s (%s): resetting the character", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", aimcam = "Aim Camera", aimcam_d = "Turns the camera toward the prompt before pressing it (a prompt outside the view is often ignored)", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles", cook = "Auto Cook BBQ", cook_d = "Cooks at the Grill (Extension 3) whenever an Ihaw customer is waiting. Does nothing while Extension 3 is not open", st_cook_locked = "Cook BBQ: Extension %d is not open yet (%s)", st_cook_wait = "Cook BBQ: waiting for the grill (%s)", st_cook = "Cook: %s", st_cook_none = "Cook: nobody is waiting at the grill", st_cook_full = "Cook: all grill slots are busy", st_cook_fail = "Cook: the grill did not react, trying again later",
         staff = "Auto Hop on Staff", staff_d = "Hops to another server when a Mod / Dev / Streamer of the group joins", staff_roles = "Copy Group Roles", st_staff_hop = "Staff %s (%s) is here: hopping", st_staff_roles = "Group roles copied (%d)", st_staff_fail = "Could not read the group roles",
         drink = "Auto Drink", drink_d = "Gets Softdrink and gives the drinks the customers asked for", st_drink_none = "Drink: nobody wants a drink", st_drink_get = "Drink: getting Softdrink", st_drink_give = "Drink: give %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleports to the Ang Pao lying around the map and collects it", st_ang_none = "Ang Pao: nothing to collect", st_ang_do = "Ang Pao: %s",
@@ -241,8 +245,8 @@ local Strings = {
         spy_purchase = "Purchase copied: %s", spy_nohook = "This executor cannot hook remotes (hookmetamethod). Only buttons will be recorded.",
         spy_copy = "Copy Recorded to Clipboard", spy_copied = "%d recording(s) copied. Paste it in chat.", spy_copy_fail = "No clipboard support; see the console (F9)",
         amount = "Amount per purchase", spy_section = "Shop Spy", buy_nomoney = "Not enough money, buying stopped", buy_noremote = "Buy remote not found (check Config.BuyRemote)",
-        thief = "Auto Stop Thief", thief_d = "Hits customers who run off without paying (Pan / Spatula)",
-        thief_notool = "No Pan or Spatula in your inventory", thief_chase = "Thief: hitting the customer", thief_done = "Thief: done",
+        thief = "Auto Stop Thief", thief_d = "Hits customers who run off without paying (Pan)",
+        thief_notool = "No Pan in your inventory", thief_chase = "Thief: hitting the customer", thief_done = "Thief: done",
         furn = "Furniture", furn_pick = "Furniture to buy", furn_amount = "Amount per item", furn_buy = "Buy Selected", furn_tables = "Buy All Tables", furn_chairs = "Buy All Chairs",
         furn_done = "Furniture purchase finished", furn_none = "Furniture: select items first", furn_sec = "Shop Furniture", furn_ab = "Auto Buy", furn_ab_d = "Buys only the selected furniture", furn_all = "Buy All", furn_all_d = "Buys every furniture item that has stock (tiles skipped)", st_g_back = "Returning to the restaurant",
         loaded = "Script loaded",
@@ -261,7 +265,7 @@ local Strings = {
         st_ev_stop = "Event stopped: not enough notification",
     },
     id = {
-        about = "Tentang Kami", main = "Utama", event = "Event", shop = "Toko",
+        about = "Tentang Kami", main = "Utama", event = "Event", event_group = "Christmas Event", shop = "Toko",
         copy_discord = "Salin Discord", discord = "Discord", discord_copied = "Link Discord disalin",
         hop = "Pindah Server", fewest = "Server Tersepi", server = "Server",
         hop_none = "Server lain tidak ditemukan", fewest_none = "Server sepi tidak ditemukan",
@@ -277,7 +281,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Ambil sampah langsung, tekan Throw sampai hilang",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Buka Santa Gift", gift_d = "Hanya prompt Open Gift (Santa Gifts)",
-        st_serve_carry = "Membawa %d makanan, mengantar", st_wash_held = "Masih membawa %d makanan: antar dulu sebelum mencuci", st_food_drop = "Tidak ada yang mau %s (%s): karakter di-reset", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", aimcam = "Arahkan Kamera", aimcam_d = "Putar kamera ke prompt sebelum menekan (prompt di luar pandangan sering diabaikan)", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan",
+        st_serve_carry = "Membawa %d makanan, mengantar", st_wash_held = "Masih membawa %d makanan: antar dulu sebelum mencuci", st_food_drop = "Tidak ada yang mau %s (%s): karakter di-reset", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", aimcam = "Arahkan Kamera", aimcam_d = "Putar kamera ke prompt sebelum menekan (prompt di luar pandangan sering diabaikan)", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan", cook = "Auto Cook BBQ", cook_d = "Masak di Grill (Extension 3) saat ada pelanggan Ihaw yang menunggu. Tidak melakukan apa pun selama Extension 3 belum terbuka", st_cook_locked = "Cook BBQ: Extension %d belum terbuka (%s)", st_cook_wait = "Cook BBQ: menunggu grill (%s)", st_cook = "Masak: %s", st_cook_none = "Masak: tidak ada yang menunggu di grill", st_cook_full = "Masak: semua slot grill sedang dipakai", st_cook_fail = "Masak: grill tidak bereaksi, dicoba lagi nanti",
         staff = "Auto Hop Staff", staff_d = "Pindah server jika Mod / Dev / Streamer grup masuk server", staff_roles = "Salin Role Grup", st_staff_hop = "Staff %s (%s) ada di server: pindah", st_staff_roles = "Role grup disalin (%d)", st_staff_fail = "Gagal membaca role grup",
         drink = "Auto Drink", drink_d = "Ambil Softdrink dan beri minuman yang diminta pelanggan", st_drink_none = "Drink: tidak ada yang minta minuman", st_drink_get = "Drink: mengambil Softdrink", st_drink_give = "Drink: beri %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleport ke Ang Pao di seluruh map lalu mengambilnya", st_ang_none = "Ang Pao: tidak ada yang bisa diambil", st_ang_do = "Ang Pao: %s",
@@ -293,8 +297,8 @@ local Strings = {
         spy_purchase = "Pembelian disalin: %s", spy_nohook = "Executor ini tidak bisa hook remote (hookmetamethod). Hanya tombol yang direkam.",
         spy_copy = "Salin Rekaman ke Clipboard", spy_copied = "%d rekaman disalin. Tempel di chat.", spy_copy_fail = "Tidak ada clipboard; lihat console (F9)",
         amount = "Jumlah per pembelian", spy_section = "Spy Toko", buy_nomoney = "Uang tidak cukup, pembelian dihentikan", buy_noremote = "Remote beli tidak ditemukan (cek Config.BuyRemote)",
-        thief = "Auto Stop Thief", thief_d = "Memukul pelanggan yang kabur tanpa bayar (Pan / Spatula)",
-        thief_notool = "Pan atau Spatula tidak ada di inventory", thief_chase = "Thief: memukul pelanggan", thief_done = "Thief: selesai",
+        thief = "Auto Stop Thief", thief_d = "Memukul pelanggan yang kabur tanpa bayar (Pan)",
+        thief_notool = "Pan tidak ada di inventory", thief_chase = "Thief: memukul pelanggan", thief_done = "Thief: selesai",
         furn = "Furnitur", furn_pick = "Furnitur yang dibeli", furn_amount = "Jumlah per item", furn_buy = "Beli yang Dipilih", furn_tables = "Beli Semua Meja", furn_chairs = "Beli Semua Kursi",
         furn_done = "Pembelian furnitur selesai", furn_none = "Furnitur: pilih item dulu", furn_sec = "Shop Furniture", furn_ab = "Auto Buy", furn_ab_d = "Hanya membeli furnitur yang dipilih", furn_all = "Buy All", furn_all_d = "Membeli semua furnitur yang ada stoknya (tile dilewati)", st_g_back = "Kembali ke toko",
         loaded = "Script dimuat",
@@ -325,7 +329,7 @@ end
 
 --------------------------- state ---------------------------
 local Target = LocalPlayer -- selected player (default: yourself)
-local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Angpao", "Drink", "Staff", "Buy", "BuyAll", "FurnBuy", "FurnBuyAll", "Thief" }
+local Keys = { "Farm", "Take", "Serve", "Wash", "CleanUp", "Garbage", "Event", "Gift", "Angpao", "Drink", "Cook", "Staff", "Buy", "BuyAll", "FurnBuy", "FurnBuyAll", "Thief" }
 local State, Run, Active = {}, {}, {}
 for _, k in ipairs(Keys) do State[k] = false; Run[k] = 0; Active[k] = false end
 local Toggles = {}
@@ -1119,7 +1123,7 @@ local function carryBlocks(key)
 end
 
 local LeaveKeys = { CleanUp = true, Garbage = true, Event = true, Gift = true, Thief = true }
-local HomeKeys = { Take = true, Serve = true, Wash = true, Drink = true }
+local HomeKeys = { Take = true, Serve = true, Wash = true, Drink = true, Cook = true }
 
 local function startLoop(key, body)
     Run[key] = Run[key] + 1
@@ -1133,7 +1137,7 @@ local function startLoop(key, body)
                 local before = MoveLog.count
                 local ok, err = pcall(body)
                 if not ok then warn("[Levian Hub] " .. key .. ": " .. tostring(err)) end
-                if LeaveKeys[key] and MoveLog.count ~= before and farFromHome() then locked(goHome) end
+                if LeaveKeys[key] and MoveLog.count ~= before and farFromHome() then locked(goHome, key) end
             else
                 locked(function()
                     if HomeKeys[key] and farFromHome() then goHome() end -- too far from the restaurant: go back first
@@ -1179,6 +1183,14 @@ function Sched.yield(key)
 end
 
 function Sched.done(key) Sched.since[key] = nil end
+
+-- a thief is running away: long jobs (the Wash burst) stop at the next safe moment so the thief goes first
+function Sched.urgent()
+    local fn = Sched.pending.Thief
+    if not (State.Thief and fn) then return false end
+    local ok, r = pcall(fn)
+    return ok and r == true
+end
 
 ---------------------------- Take Order ----------------------------
 -- Presses the topmost Assign when the Take Order UI is open. When it is closed
@@ -1481,7 +1493,7 @@ local function autoWash()
         did = true
         task.wait(0.3)
         if not (p.Parent and p.Enabled) then p = washPrompt() end -- the next pile may be a different prompt
-    until not p or not State.Wash or os.clock() - t0 >= Config.WashBurst
+    until not p or not State.Wash or os.clock() - t0 >= Config.WashBurst or Sched.urgent()
     Sched.done("Wash")
     -- still dirty dishes after the burst: the pile is growing, so Wash comes back sooner next time
     if did then Sched.pressure = p and math.min(3, Sched.pressure + 1) or 0 end
@@ -1531,11 +1543,15 @@ end
 -- returns true when the bag is really thrown (the Throw prompt is gone), false when it could not be done
 local function throwUntilGone(waitSeen)
     local truck
-    local t0 = os.clock()
+    local t0, lastFresh = os.clock(), -10
     repeat
-        truck = findThrow() or findThrowFresh()
+        truck = findThrow()
+        if not truck and os.clock() - lastFresh > 0.4 then -- a full map rescan is slow: at most every 0.4 s
+            lastFresh = os.clock()
+            truck = findThrowFresh()
+        end
         if truck then break end
-        task.wait(0.3)
+        task.wait(0.15)
     until os.clock() - t0 >= (waitSeen or 0)
     if not truck then return true end -- nothing to throw
 
@@ -1545,17 +1561,17 @@ local function throwUntilGone(waitSeen)
         truck = findThrow()
         if not truck then
             gone = gone + 1
-            if gone >= 3 then return true end
-            task.wait(0.3)
+            if gone >= 2 then return true end
+            task.wait(0.2)
             wideScan.t = -1000
         else
             gone = 0
             badPrompt[truck] = nil -- a failed spot earlier must never block the truck while we carry trash
             if teleportNear(truck, Config.TruckMaxTeleport, i > 3 and i % 3 == 0, true) then
                 setStatus(tr("st_g_throw"))
-                task.wait(0.15)
+                task.wait(0.1)
                 trigger(truck)
-                task.wait(0.5)
+                task.wait(0.4)
             else
                 setStatus(tr("st_g_truck"))
                 task.wait(0.8)
@@ -1568,7 +1584,15 @@ end
 -- pick up as soon as the Pick Up prompt appears, throw it into the truck, THEN go back to the restaurant
 local garbageFails = 0
 local function autoGarbage()
+    -- nothing to do: do not take the lock at all (it used to be taken every loop, even with no trash)
+    if not GarbageCarry and #findBags() == 0 and not findThrow() then
+        setStatus(tr("st_g_none"))
+        return
+    end
+    local asked = os.clock()
     locked(function()
+        local waited = os.clock() - asked
+        if waited > 1.5 then logLine(string.format("GARBAGE waited %.1fs for its turn", waited)) end
         rememberHome()
         pcall(function()
             local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -1603,14 +1627,16 @@ local function autoGarbage()
             if not State.Garbage then break end
             if b.Parent and b.Enabled and teleportNear(b) then
                 moved = true
+                local tb = os.clock()
                 setStatus(tr("st_g_pick"))
                 task.wait(0.1)
                 trigger(b)
-                task.wait(0.4)
+                task.wait(0.25)
                 GarbageCarry = true
                 if throwUntilGone(4) then
                     GarbageCarry = false
                     garbageFails = 0
+                    logLine(string.format("GARBAGE bag pick+throw took %.1fs", os.clock() - tb))
                 else
                     garbageFails = garbageFails + 1
                     if garbageFails >= 3 then
@@ -1626,7 +1652,15 @@ local function autoGarbage()
             end
         end
         if moved then goHome(start) end
-    end)
+    end, "Garbage") -- Config.Priority.Garbage: no longer last in line behind Serve / Wash / Drink
+end
+
+-- for the scheduler: trash is waiting (a bag that could not be reached does not count)
+Sched.pending.Garbage = function()
+    for _, b in ipairs(findBags()) do
+        if not (badPrompt[b] and badPrompt[b] > os.clock()) then return true end
+    end
+    return false
 end
 
 ---------------------------- Santa Gift ----------------------------
@@ -2179,9 +2213,145 @@ Sched.pending.Drink = function()
     return os.clock() >= drinkSkipUntil and #findPrompts(function(t) return has(t, "get") and has(t, "softdrink") end) > 0
 end
 
+---------------------------- Cook BBQ ----------------------------
+-- Grill of Extension 3 (customers who want "Ihaw"). What the CookSpy log showed:
+--   prompt   : <Restaurant>.Extension3.Grill.PromptPart.Get   Object "Ihaw", Action "Cook <item>", Hold 0.5, ~8 studs
+--   enabled  : while an Ihaw customer is waiting; the Action text is the item that customer wants, and the prompt
+--              switches itself off again when nobody is waiting
+--   a press  : adds Grill.Grill.CookingSlotN (4 slots). Isaw is ready after ~8 s, BBQ after ~18 s, and the customer
+--              takes the food and pays by itself, so there is nothing to serve.
+-- Safeguard: nothing is pressed unless Extension 3 is really open. A locked extension has no Extension3 model and
+-- a ToRemove3 with an enabled Repair prompt.  (One table = one local slot: the main chunk is near the 200 limit.)
+local CookMod = { nextTry = 0, fails = 0, lastNote = nil }
+
+-- "open" | "locked" | "unknown", reason, grill model, Get prompt
+function CookMod.status()
+    local rest = restaurantOf(Target)
+    local n = Config.CookExtension
+    if not rest then return "unknown", "restaurant not found" end
+    local ext, ruin
+    for _, c in ipairs(rest:GetChildren()) do
+        local ln = lower(c.Name)
+        if ln == "extension" .. n then ext = c elseif ln == "toremove" .. n then ruin = c end
+    end
+    local broken = false
+    if ruin then
+        for _, d in ipairs(ruin:GetDescendants()) do
+            if d:IsA("ProximityPrompt") and lower(d.ActionText) == "repair" and d.Enabled then broken = true break end
+        end
+    end
+    if broken then return "locked", ruin.Name .. " still has an enabled Repair prompt" end
+    if not ext then return "unknown", "no Extension" .. n .. " model (yet)" end
+    local grill
+    for _, d in ipairs(ext:GetDescendants()) do
+        if lower(d.Name) == "grill" and d:IsA("Model") and d:FindFirstChildWhichIsA("ProximityPrompt", true) then grill = d break end
+    end
+    if not grill then return "unknown", ext.Name .. " has no Grill with a prompt" end
+    local p, any
+    for _, d in ipairs(grill:GetDescendants()) do
+        if d:IsA("ProximityPrompt") then
+            if lower(d.Name) == "get" then p = d break end
+            any = any or d
+        end
+    end
+    p = p or any
+    if not p then return "unknown", grill:GetFullName() .. " has no prompt" end
+    return "open", ext.Name .. " is open", grill, p
+end
+
+-- the model that holds Slot1..4 and the CookingSlotN models (Grill.Grill)
+-- same as status() but looked up at most once a second (the scheduler asks often, the extension has many parts)
+function CookMod.get()
+    local c = CookMod.cache
+    if c and os.clock() - c.t < 1 and (c.st ~= "open" or (c.p and c.p.Parent)) then return c.st, c.why, c.grill, c.p end
+    local st, why, grill, p = CookMod.status()
+    CookMod.cache = { t = os.clock(), st = st, why = why, grill = grill, p = p }
+    return st, why, grill, p
+end
+
+function CookMod.slotsModel(grill)
+    local inner = grill:FindFirstChild("Grill")
+    return (inner and inner:IsA("Model")) and inner or grill
+end
+
+-- busy slots, total slots
+function CookMod.slots(grill)
+    local m, busy, total = CookMod.slotsModel(grill), 0, 0
+    for _, c in ipairs(m:GetChildren()) do
+        if string.find(c.Name, "^CookingSlot%d") then busy = busy + 1
+        elseif string.find(c.Name, "^Slot%d+$") then total = total + 1 end
+    end
+    return busy, (total > 0 and total or Config.CookMaxPress)
+end
+
+function CookMod.note(key, text, status)
+    if CookMod.lastNote == key then return end
+    CookMod.lastNote = key
+    logLine("COOK " .. text, true)
+    if status then setStatus(status) end
+end
+
+-- cheap "is a customer waiting at the grill?" for the scheduler: never moves, never presses anything
+Sched.pending.Cook = function()
+    if os.clock() < CookMod.nextTry then return false end
+    local ok, st, _, grill, p = pcall(CookMod.get)
+    if not (ok and st == "open" and p and p.Enabled) then return false end
+    local busy, total = CookMod.slots(grill)
+    return busy < total
+end
+
+function CookMod.run()
+    local st, why, grill, p = CookMod.get()
+    if st ~= "open" then
+        CookMod.note(st .. why, "SKIPPED (" .. st .. "): " .. why,
+            st == "locked" and tr("st_cook_locked", Config.CookExtension, why) or tr("st_cook_wait", why))
+        return
+    end
+    CookMod.note("open", "grill ready: " .. p:GetFullName())
+    if os.clock() < CookMod.nextTry then return end
+    if not p.Enabled then return end -- nobody is waiting at the grill
+    local busy, total = CookMod.slots(grill)
+    if busy >= total then
+        setStatus(tr("st_cook_full"))
+        return
+    end
+    if not teleportNear(p) then
+        CookMod.nextTry = os.clock() + Config.CookRetry
+        return
+    end
+    task.wait(0.1)
+    local pressed = 0
+    while State.Cook and pressed < Config.CookMaxPress do
+        if not (p.Parent and p.Enabled) then break end
+        local before = CookMod.slots(grill)
+        if before >= total then break end
+        local action = p.ActionText
+        setStatus(tr("st_cook", action))
+        trigger(p)
+        local t0, ok = os.clock(), false
+        repeat
+            task.wait(0.1)
+            if CookMod.slots(grill) > before or not p.Enabled or p.ActionText ~= action then ok = true end
+        until ok or os.clock() - t0 > Config.CookPressWait
+        if not ok then
+            -- no new slot: the grill did not take it (out of stock, customer left, out of reach). Do not spam it
+            CookMod.fails = CookMod.fails + 1
+            CookMod.nextTry = os.clock() + Config.CookRetry * math.min(CookMod.fails, 4)
+            logLine(string.format("COOK press %q: no new slot (fail %d), waiting %ds", action, CookMod.fails,
+                Config.CookRetry * math.min(CookMod.fails, 4)))
+            setStatus(tr("st_cook_fail"))
+            break
+        end
+        CookMod.fails = 0
+        pressed = pressed + 1
+        logLine(string.format("COOK pressed %q (slots %d/%d)", action, CookMod.slots(grill), total))
+        task.wait(0.15)
+    end
+end
+
 ---------------------------- Stop Thief ----------------------------
 -- Customers who run off get an angry emoji above their head; the game shows a notice
--- ("Customer stole items and ran off without paying."). We hit them with Pan / Spatula.
+-- ("Customer stole items and ran off without paying."). We hit them with the Pan (Config.ThiefTools).
 local thiefAlert = -1000
 local toolWarned = false
 
@@ -2254,11 +2424,12 @@ local function chaseThief(a)
     setStatus(tr("thief_done"))
 end
 
-local function autoThief()
+-- the runaway customer to chase right now (nil = none, or too far / from another restaurant)
+local function pickThief()
     local list = findAngry()
-    if #list == 0 then return end
+    if #list == 0 then return nil end
     local hrp = getHRP()
-    if not hrp then return end
+    if not hrp then return nil end
     local mine = restaurantOf(Target)
     local best, bd
     for _, a in ipairs(list) do
@@ -2271,7 +2442,21 @@ local function autoThief()
             if ok and d <= Config.ThiefMax and (not bd or d < bd) then best, bd = a, d end
         end
     end
-    if best then locked(function() chaseThief(best) end) end
+    return best
+end
+
+-- for the scheduler (cheap, cached 0.3 s): only counts when there is a Pan to hit with
+local thiefPend = { t = -10, v = false }
+Sched.pending.Thief = function()
+    if os.clock() - thiefPend.t < 0.3 then return thiefPend.v end
+    thiefPend.t = os.clock()
+    thiefPend.v = getThiefTool() ~= nil and pickThief() ~= nil
+    return thiefPend.v
+end
+
+local function autoThief()
+    local best = pickThief()
+    if best then locked(function() chaseThief(best) end, "Thief") end -- Config.Priority.Thief = 0: first in line
 end
 
 ---------------------------- Server hop ----------------------------
@@ -2493,7 +2678,7 @@ end
 end)()
 
 ---------------------------- feature switch ----------------------------
-local didReport = { Take = true, Serve = true, Wash = true, Drink = true, CleanUp = true, Garbage = true, Event = true, Gift = true }
+local didReport = { Take = true, Serve = true, Wash = true, Drink = true, Cook = true, CleanUp = true, Garbage = true, Event = true, Gift = true }
 
 local function setFeature(key, bodyFn, on)
     if on and Active[key] then return end
@@ -2518,6 +2703,26 @@ local function setFeature(key, bodyFn, on)
                 return
             end
         end
+        if key == "Cook" then
+            -- safeguard: Extension 3 must be open. A locked one switches the toggle back off (the saved setting stays)
+            CookMod.cache = nil
+            local st, why = CookMod.get()
+            if st == "locked" then
+                Active[key] = false
+                State[key] = false
+                logLine("COOK refused: " .. why, true)
+                setStatus(tr("st_cook_locked", Config.CookExtension, why))
+                notify({ Title = tr("cook"), Desc = tr("st_cook_locked", Config.CookExtension, why), ShowTime = 6 })
+                if Toggles[key] and Toggles[key].SetValue then
+                    local was = Persist.restoring
+                    Persist.restoring = true
+                    pcall(Toggles[key].SetValue, false)
+                    Persist.restoring = was
+                end
+                return
+            end
+            CookMod.lastNote, CookMod.fails, CookMod.nextTry = nil, 0, 0
+        end
         startLoop(key, bodyFn)
     else
         Run[key] = Run[key] + 1
@@ -2526,7 +2731,7 @@ local function setFeature(key, bodyFn, on)
 end
 
 ------------------------------ UI ------------------------------
-local Main = Library.CreateMain({ Title = "Levian Hub", Desc = "Restaurant" })
+local Main = Library.CreateMain({ Title = "Levian Hub | Karinderya" })
 
 -- ===== About Us =====
 local About = Main.CreatePage({ Title = tr("about") })
@@ -2614,6 +2819,7 @@ end)
 addToggle(Sec, "Take", "take", "take_d", autoTakeOrder)
 addToggle(Sec, "Serve", "serve", "serve_d", autoServe)
 addToggle(Sec, "Drink", "drink", "drink_d", autoDrink)
+addToggle(Sec, "Cook", "cook", "cook_d", CookMod.run)
 addToggle(Sec, "Wash", "wash", "wash_d", autoWash)
 addToggle(Sec, "CleanUp", "clean", "clean_d", autoCleanUp)
 addToggle(Sec, "Garbage", "garbage", "garbage_d", autoGarbage)
@@ -2621,7 +2827,7 @@ addToggle(Sec, "Thief", "thief", "thief_d", autoThief)
 
 -- ===== Event =====
 local EventPage = Main.CreatePage({ Title = tr("event") })
-local EventSec = EventPage.CreateSection({ Title = tr("event") })
+local EventSec = EventPage.CreateSection({ Title = tr("event_group") })
 addToggle(EventSec, "Event", "ev_toggle", "ev_d", autoEvent)
 addToggle(EventSec, "Gift", "gift", "gift_d", autoGift)
 addToggle(EventSec, "Angpao", "angpao", "angpao_d", autoAngpao)
