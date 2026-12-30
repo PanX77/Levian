@@ -78,6 +78,7 @@ local games = {
 	[121395544767340] = "DogsOfWar.lua", -- Dogs Of War mobile
 	[82835505740239] = "PistolDuels.lua", -- PISTOL-DUELS
 	[102560532380721] = "PistolDuels.lua", -- PISTOL-DUELS match
+	[111631524090539] = "Fps.lua", -- Pixel Arena
 }
 
 
