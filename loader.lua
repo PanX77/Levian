@@ -68,6 +68,10 @@ local games = {
 	[90568084448279] = "Fps.lua", -- One Tap
 	[136801880565837] = "Flick.lua", -- [FPS] Flick
 	[99125759083858] = "BowArena.lua", -- Bow Arena
+	[135856908115931] = "KnifeVsGunDuels.lua", -- [DUELS] Murderers VS Sheriffs
+	[12355337193] = "KnifeVsGunDuels.lua", -- MVSD | Murderers VS Sheriffs Duels
+	[120700541929930] = "KnifeVsGunDuels.lua", -- Knife VS Gun DUELS
+	[87018676608089] = "Fps.lua", -- Pistol Arena
 }
 
 
