@@ -49,6 +49,7 @@ local games = {
 	[122181485177067] = "Hypershot.lua", -- hypershot Gun Game
 	[100040622766961] = "Hypershot.lua", -- hypershot
 	[86696142930150] = "Hypershot.lua", -- hypershot
+	[131008473296170] = "Hypershot.lua", -- hypershot
 	[108533757090220] = "GTD.lua", -- Garden Tower Defense
 	[123516946198836] = "GTD.lua", -- Garden Tower Defense game
 	[116497287371701] = "Karinderya.lua", -- Karinderya
