@@ -66,7 +66,18 @@ local Config = {
 
     TruckMaxTeleport = 250,
     CleanMaxTeleport = 250,
+    CleanBatch = 6,          -- trash items cleaned in ONE visit; the trip back to the restaurant happens once, after the last one
+    CleanBatchTime = 15,     -- ...or after this many seconds, so Take / Serve get their turn
+    CleanReturn = true,      -- false = stay where the last trash was (no teleport back at all)
     EventMaxTeleport = 250,
+    -- Reach Whole Map (Settings): Clean Up / Garbage truck / Event / Gift no longer skip spots that are "too far".
+    -- They scan the map when switched on (Area.scan) and go to every spot up to ReachCap studs away. Trips longer
+    -- than FarHopFrom are split into hops of FarHop studs (flying height, FarHopWait seconds apart) instead of one huge jump.
+    ReachAll = true,
+    ReachCap = 3000,
+    FarHopFrom = 260,
+    FarHop = 180,
+    FarHopWait = 0.3,
     -- Auto Collect Ang Pao: pickups lying around the whole map (prompt / click / touch)
     AngpaoWords = { "angpao", "ang pao", "ang_pao", "angpow", "ampao", "red envelope", "redenvelope", "envelope" },
     AngpaoMaxTeleport = 2000,
@@ -233,7 +244,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Picks up trash instantly, presses Throw until it disappears",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Open Santa Gift", gift_d = "Only Open Gift (Santa Gifts) prompts",
-        st_serve_carry = "Carrying %d foods, delivering", st_wash_held = "Still carrying %d food(s): serving before washing", st_food_drop = "Nobody wants %s (%s): resetting the character", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", aimcam = "Aim Camera", aimcam_d = "Turns the camera toward the prompt before pressing it (a prompt outside the view is often ignored)", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles", cook = "Auto Cook BBQ", cook_d = "Cooks at the Grill (Extension 3) whenever an Ihaw customer is waiting. Does nothing while Extension 3 is not open", st_cook_locked = "Cook BBQ: Extension %d is not open yet (%s)", st_cook_wait = "Cook BBQ: waiting for the grill (%s)", st_cook = "Cook: %s", st_cook_none = "Cook: nobody is waiting at the grill", st_cook_full = "Cook: all grill slots are busy", st_cook_fail = "Cook: the grill did not react, trying again later",
+        st_serve_carry = "Carrying %d foods, delivering", st_wash_held = "Still carrying %d food(s): serving before washing", st_food_drop = "Nobody wants %s (%s): resetting the character", settings = "Settings", autoexec = "Auto Execute", autoexec_d = "Runs Levian Hub again after a server hop / teleport", autoexec_on = "Auto Execute is on", autoexec_no = "This executor has no queue_on_teleport", aimcam = "Aim Camera", aimcam_d = "Turns the camera toward the prompt before pressing it (a prompt outside the view is often ignored)", automin = "Auto Minimize", automin_d = "Hides the window when the script starts (open it with the floating button)", save_info = "Settings are saved in: %s", save_none = "This executor cannot write files, settings will not be saved", restored = "Restored %d saved toggles", cook = "Auto Cook BBQ", cook_d = "Cooks at the Grill (Extension 3) whenever an Ihaw customer is waiting. Does nothing while Extension 3 is not open", st_cook_locked = "Cook BBQ: Extension %d is not open yet (%s)", st_cook_wait = "Cook BBQ: waiting for the grill (%s)", st_cook = "Cook: %s", st_cook_none = "Cook: nobody is waiting at the grill", st_cook_full = "Cook: all grill slots are busy", st_cook_fail = "Cook: the grill did not react, trying again later", reach = "Reach whole map", reach_d = "Clean Up, Garbage truck, Event and Gift also go to spots far away (scanned when you switch them on). Long trips are split into hops. Off = the old distance limits", st_area = "Area scan (%s): %d spot(s), nearest %d, farthest %d studs", st_area_none = "Area scan (%s): nothing found", st_area_cap = "%d spot(s) are farther than %d studs and stay out of reach", st_area_stream = "Streaming is ON: spots far from you are not loaded until you get close",
         staff = "Auto Hop on Staff", staff_d = "Hops to another server when a Mod / Dev / Streamer of the group joins", staff_roles = "Copy Group Roles", st_staff_hop = "Staff %s (%s) is here: hopping", st_staff_roles = "Group roles copied (%d)", st_staff_fail = "Could not read the group roles",
         drink = "Auto Drink", drink_d = "Gets Softdrink and gives the drinks the customers asked for", st_drink_none = "Drink: nobody wants a drink", st_drink_get = "Drink: getting Softdrink", st_drink_give = "Drink: give %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleports to the Ang Pao lying around the map and collects it", st_ang_none = "Ang Pao: nothing to collect", st_ang_do = "Ang Pao: %s",
@@ -285,7 +296,7 @@ local Strings = {
         garbage = "Auto Garbage", garbage_d = "Ambil sampah langsung, tekan Throw sampai hilang",
         ev_toggle = "Auto Carolers", ev_d = "Give 100 Ang Pao",
         gift = "Auto Buka Santa Gift", gift_d = "Hanya prompt Open Gift (Santa Gifts)",
-        st_serve_carry = "Membawa %d makanan, mengantar", st_wash_held = "Masih membawa %d makanan: antar dulu sebelum mencuci", st_food_drop = "Tidak ada yang mau %s (%s): karakter di-reset", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", aimcam = "Arahkan Kamera", aimcam_d = "Putar kamera ke prompt sebelum menekan (prompt di luar pandangan sering diabaikan)", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan", cook = "Auto Cook BBQ", cook_d = "Masak di Grill (Extension 3) saat ada pelanggan Ihaw yang menunggu. Tidak melakukan apa pun selama Extension 3 belum terbuka", st_cook_locked = "Cook BBQ: Extension %d belum terbuka (%s)", st_cook_wait = "Cook BBQ: menunggu grill (%s)", st_cook = "Masak: %s", st_cook_none = "Masak: tidak ada yang menunggu di grill", st_cook_full = "Masak: semua slot grill sedang dipakai", st_cook_fail = "Masak: grill tidak bereaksi, dicoba lagi nanti",
+        st_serve_carry = "Membawa %d makanan, mengantar", st_wash_held = "Masih membawa %d makanan: antar dulu sebelum mencuci", st_food_drop = "Tidak ada yang mau %s (%s): karakter di-reset", settings = "Pengaturan", autoexec = "Auto Execute", autoexec_d = "Jalankan Levian Hub lagi setelah pindah server / teleport", autoexec_on = "Auto Execute aktif", autoexec_no = "Executor ini tidak punya queue_on_teleport", aimcam = "Arahkan Kamera", aimcam_d = "Putar kamera ke prompt sebelum menekan (prompt di luar pandangan sering diabaikan)", automin = "Auto Minimize", automin_d = "Sembunyikan jendela saat script mulai (buka lewat tombol melayang)", save_info = "Pengaturan disimpan di: %s", save_none = "Executor ini tidak bisa menulis file, pengaturan tidak tersimpan", restored = "%d toggle tersimpan dipulihkan", cook = "Auto Cook BBQ", cook_d = "Masak di Grill (Extension 3) saat ada pelanggan Ihaw yang menunggu. Tidak melakukan apa pun selama Extension 3 belum terbuka", st_cook_locked = "Cook BBQ: Extension %d belum terbuka (%s)", st_cook_wait = "Cook BBQ: menunggu grill (%s)", st_cook = "Masak: %s", st_cook_none = "Masak: tidak ada yang menunggu di grill", st_cook_full = "Masak: semua slot grill sedang dipakai", st_cook_fail = "Masak: grill tidak bereaksi, dicoba lagi nanti", reach = "Jangkau seluruh peta", reach_d = "Clean Up, truk sampah, Event, dan Gift juga mendatangi spot yang jauh (dipindai saat dinyalakan). Perjalanan jauh dipecah jadi beberapa lompatan. Mati = batas jarak lama", st_area = "Scan area (%s): %d spot, terdekat %d, terjauh %d stud", st_area_none = "Scan area (%s): tidak ada yang ditemukan", st_area_cap = "%d spot lebih jauh dari %d stud dan tidak dijangkau", st_area_stream = "Streaming AKTIF: spot yang jauh baru termuat setelah kamu mendekat",
         staff = "Auto Hop Staff", staff_d = "Pindah server jika Mod / Dev / Streamer grup masuk server", staff_roles = "Salin Role Grup", st_staff_hop = "Staff %s (%s) ada di server: pindah", st_staff_roles = "Role grup disalin (%d)", st_staff_fail = "Gagal membaca role grup",
         drink = "Auto Drink", drink_d = "Ambil Softdrink dan beri minuman yang diminta pelanggan", st_drink_none = "Drink: tidak ada yang minta minuman", st_drink_get = "Drink: mengambil Softdrink", st_drink_give = "Drink: beri %s",
         angpao = "Auto Collect Ang Pao", angpao_d = "Teleport ke Ang Pao di seluruh map lalu mengambilnya", st_ang_none = "Ang Pao: tidak ada yang bisa diambil", st_ang_do = "Ang Pao: %s",
@@ -403,6 +414,31 @@ local function tpCF(cf, why)
     logMove(why, hrp.Position, cf.Position)
     hrp.CFrame = cf
     return true
+end
+
+-- Area: far trips + the map scan (Area.scan is defined further down, once the prompt helpers exist)
+local Area = { stats = {}, cats = {}, keyCat = { CleanUp = "clean", Garbage = "truck", Event = "event", Gift = "gift" } }
+
+-- the intermediate hops of a long trip: at flying height, so a hop never lands inside a wall or the ground
+function Area.hop(from, to, label)
+    local total = (to - from).Magnitude
+    local size = Config.FarHop or 0
+    if size <= 0 or total <= (Config.FarHopFrom or 260) then return end
+    local steps = math.ceil(total / size)
+    local y = math.max(from.Y, to.Y) + 40
+    for i = 1, steps - 1 do
+        local pt = from:Lerp(to, i / steps)
+        tpCF(CFrame.new(pt.X, y, pt.Z), string.format("%s hop %d/%d", label, i, steps))
+        task.wait(Config.FarHopWait or 0.3)
+    end
+end
+
+-- the farthest a feature may travel for one spot (cat = Area.cats key)
+function Area.reach(cat)
+    local c = Area.cats[cat]
+    local old = c and Config[c.old] or Config.MaxTeleport
+    if Config.ReachAll then return math.max(old, Config.ReachCap) end
+    return old
 end
 
 if Config.MoveLog and writefile then
@@ -645,6 +681,7 @@ local function teleportNear(p, maxDist, away, lenient)
             badPrompt[p] = os.clock() + 600
             return false
         end
+        Area.hop(hrp.Position, near, "far") -- long trips: hops first, the last jump below lands on the ground spot
         tpCF(CFrame.new(near), "near " .. p:GetFullName())
         -- wait until the character stands on something. Landing on a truck bed / dropping a few studs is fine;
         -- only a real fall (more than 10 studs below the target while still in the air) counts
@@ -977,6 +1014,7 @@ local function goHome(fallback)
                 task.wait(Config.ReturnHopWait or 0.35)
             end
         end
+        if not (hop > 0 and total > hop) then Area.hop(hrp.Position, home.Position, "return") end
         tpCF(home, "return to restaurant")
     else
         local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
@@ -1068,6 +1106,61 @@ local function findWide(filter)
     return out
 end
 
+-- ===== Area scan =====
+-- What each feature looks for. old = the Config distance limit it had before Reach Whole Map; own = only prompts of the
+-- selected restaurant count (the same filter the feature itself uses).
+Area.cats.clean = { label = "Clean Up", old = "CleanMaxTeleport", match = function(t) return string.sub(t, 1, 8) == "clean up" end }
+Area.cats.truck = { label = "Garbage truck", old = "TruckMaxTeleport", match = function(t) return has(t, "throw") and has(t, "garbage truck") end }
+Area.cats.event = { label = "Ang Pao event", old = "EventMaxTeleport", own = true, match = function(t) return has(t, "ang pao") end }
+Area.cats.gift = { label = "Santa gift", old = "MaxTeleport", own = true, match = function(t) return has(t, "open gift") and has(t, "santa gifts") end }
+
+-- Counts every spot of one kind on the whole map and measures its distance (studs) from where you stand. Logged to the
+-- movement log and shown in the status line. The features themselves look the spots up again on every pass, so the
+-- scan never decides what is reachable: it only tells you how far things really are.
+function Area.scan(cat)
+    local c = Area.cats[cat]
+    local hrp = getHRP()
+    if not (c and hrp) then return end
+    wideScan.t = -1000 -- a fresh look at the whole map
+    local spots = {}
+    for _, v in ipairs(scanWide()) do
+        if v.Parent and v.Enabled and not isOwnPrompt(v) then
+            local t = promptText(v)
+            if not matchAny(t, Config.Exclude) and c.match(t) and (not c.own or belongsToTarget(v)) then
+                local pos = promptPosition(v)
+                if pos then spots[#spots + 1] = { d = (pos - hrp.Position).Magnitude, p = v } end
+            end
+        end
+    end
+    table.sort(spots, function(a, b) return a.d < b.d end)
+    local n = #spots
+    local old, cap = Config[c.old] or Config.MaxTeleport, Config.ReachCap
+    local st = { n = n, t = os.clock(), nearest = n > 0 and spots[1].d or 0, farthest = n > 0 and spots[n].d or 0, beyondOld = 0, beyondCap = 0 }
+    for _, s in ipairs(spots) do
+        if s.d > old then st.beyondOld = st.beyondOld + 1 end
+        if s.d > cap then st.beyondCap = st.beyondCap + 1 end
+    end
+    Area.stats[cat] = st
+    if n == 0 then
+        setStatus(tr("st_area_none", c.label))
+        logLine(string.format("AREA SCAN %s: nothing found", c.label), true)
+    else
+        setStatus(tr("st_area", c.label, st.nearest, st.farthest))
+        logLine(string.format("AREA SCAN %s: %d spot(s) | nearest %.0f | farthest %.0f studs | %d beyond the old limit (%d) | %d beyond the cap (%d) | reach whole map: %s",
+            c.label, n, st.nearest, st.farthest, st.beyondOld, old, st.beyondCap, cap, tostring(Config.ReachAll)), true)
+        for i = math.max(1, n - 2), n do
+            logLine(string.format("   far spot %.0f studs: %s", spots[i].d, spots[i].p:GetFullName()))
+        end
+        if st.beyondCap > 0 then setStatus(tr("st_area_cap", st.beyondCap, cap)) end
+    end
+    -- with streaming the client only has what is near it: far spots cannot be counted until you get there
+    local okS, streaming = pcall(function() return workspace.StreamingEnabled end)
+    if okS and streaming then
+        logLine("AREA SCAN: workspace.StreamingEnabled = true, far spots are not loaded on this client", true)
+        notify({ Title = tr("main"), Desc = tr("st_area_stream"), ShowTime = 6 })
+    end
+end
+
 --------------------------- GUI helpers ---------------------------
 local function playerGui() return LocalPlayer:FindFirstChild("PlayerGui") end
 
@@ -1126,7 +1219,7 @@ local function carryBlocks(key)
     return GarbageCarry and key ~= "Garbage" and key ~= "Buy" and key ~= "BuyAll" and key ~= "FurnBuy" and key ~= "FurnBuyAll" and key ~= "Staff"
 end
 
-local LeaveKeys = { CleanUp = true, Garbage = true, Event = true, Gift = true, Thief = true }
+local LeaveKeys = { CleanUp = (Config.CleanReturn ~= false) or nil, Garbage = true, Event = true, Gift = true, Thief = true }
 local HomeKeys = { Take = true, Serve = true, Wash = true, Drink = true, Cook = true }
 
 local function startLoop(key, body)
@@ -1543,28 +1636,46 @@ local function autoWash()
 end
 
 ---------------------------- Clean Up ----------------------------
+-- The trash lives in Workspace.GlobalTrashSpawner, all over the map (far outside the restaurant). The old version cleaned ONE
+-- item per visit and then went back to the restaurant, so every item cost two teleports. Now one visit cleans several items
+-- (always the nearest one from where we stand) and the way back is taken once, by the loop, when the visit is over.
 local function autoCleanUp()
-    local list = findWide(function(t) return string.sub(t, 1, 8) == "clean up" end)
-    if #list == 0 then
-        setStatus(tr("st_c_none"))
-        return
+    local t0, done, tried = os.clock(), 0, {}
+    local limit = math.max(Config.CleanBatch or 1, 1)
+    local reach = Area.reach("clean")
+    while State.CleanUp and done < limit and (done == 0 or os.clock() - t0 < Config.CleanBatchTime) do
+        local hrp = getHRP()
+        if not hrp then break end
+        local cand = {}
+        for _, p in ipairs(findWide(function(t) return string.sub(t, 1, 8) == "clean up" end)) do
+            local pos = promptPosition(p)
+            local d = pos and (pos - hrp.Position).Magnitude
+            if d and d <= reach and not tried[p] and not (badPrompt[p] and badPrompt[p] > os.clock()) then
+                cand[#cand + 1] = { p = p, d = d }
+            end
+        end
+        table.sort(cand, function(a, b) return a.d < b.d end)
+        local cleaned = false
+        for i = 1, math.min(#cand, 3) do
+            local p = cand[i].p
+            tried[p] = true
+            if teleportNear(p, reach) then
+                setStatus(tr("st_c_do", p.ObjectText))
+                task.wait(0.15)
+                trigger(p)
+                task.wait(0.4)
+                cleaned = true
+                break
+            end
+        end
+        if not cleaned then
+            if done == 0 then setStatus(tr("st_c_none")) end
+            break
+        end
+        done = done + 1
+        if Sched.urgent() then break end -- a thief is running away: stop here, the loop takes us home
     end
-    local hrp = getHRP()
-    if hrp then
-        table.sort(list, function(a, b)
-            local pa, pb = promptPosition(a), promptPosition(b)
-            if not pa then return false end
-            if not pb then return true end
-            return (pa - hrp.Position).Magnitude < (pb - hrp.Position).Magnitude
-        end)
-    end
-    local p = list[1]
-    if p and teleportNear(p, Config.CleanMaxTeleport) then
-        setStatus(tr("st_c_do", p.ObjectText))
-        task.wait(0.15)
-        trigger(p)
-        task.wait(0.4)
-    end
+    if done > 0 then logLine(string.format("CLEANUP visit: %d item(s) in %.1fs", done, os.clock() - t0)) end
 end
 
 ---------------------------- Garbage ----------------------------
@@ -1610,7 +1721,7 @@ local function throwUntilGone(waitSeen)
         else
             gone = 0
             badPrompt[truck] = nil -- a failed spot earlier must never block the truck while we carry trash
-            if teleportNear(truck, Config.TruckMaxTeleport, i > 3 and i % 3 == 0, true) then
+            if teleportNear(truck, Area.reach("truck"), i > 3 and i % 3 == 0, true) then
                 setStatus(tr("st_g_throw"))
                 task.wait(0.1)
                 trigger(truck)
@@ -1835,7 +1946,7 @@ local function autoGift()
         setStatus(tr("st_gift_none"))
         return
     end
-    if teleportNear(p) then
+    if teleportNear(p, Area.reach("gift")) then
         setStatus(tr("st_gift_do", p.ObjectText))
         task.wait(0.15)
         trigger(p)
@@ -1884,7 +1995,7 @@ local function autoEvent()
         setStatus(tr("st_ev_none"))
         return
     end
-    if teleportNear(p, Config.EventMaxTeleport) then
+    if teleportNear(p, Area.reach("event")) then
         setStatus(tr("st_ev_do", p.ActionText))
         print("[Levian Hub] event prompt: " .. p:GetFullName())
         task.wait(0.15)
@@ -2766,6 +2877,7 @@ local function setFeature(key, bodyFn, on)
             end
             CookMod.lastNote, CookMod.fails, CookMod.nextTry = nil, 0, 0
         end
+        if Area.keyCat[key] then task.spawn(function() pcall(Area.scan, Area.keyCat[key]) end) end -- count every spot first
         startLoop(key, bodyFn)
     else
         Run[key] = Run[key] + 1
@@ -2949,6 +3061,11 @@ do
     SetSec.CreateToggle({ Title = tr("aimcam"), Desc = tr("aimcam_d"), Default = Config.AimCamera }, function(on)
         Config.AimCamera = on and true or false
         Persist.rec2("aimCam", Config.AimCamera)
+    end)
+    Config.ReachAll = Persist.data.reachAll ~= false
+    SetSec.CreateToggle({ Title = tr("reach"), Desc = tr("reach_d"), Default = Config.ReachAll }, function(on)
+        Config.ReachAll = on and true or false
+        Persist.rec2("reachAll", Config.ReachAll)
     end)
     SetSec.CreateToggle({ Title = tr("automin"), Desc = tr("automin_d"), Default = Persist.data.autoMin == true }, function(on)
         Persist.rec2("autoMin", on)
