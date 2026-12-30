@@ -73,6 +73,8 @@ local games = {
 	[15385224902] = "KnifeVsGunDuels.lua", -- MVSD | Murderers VS Sheriffs Duels beginer
 	[120700541929930] = "KnifeVsGunDuels.lua", -- Knife VS Gun DUELS
 	[87018676608089] = "Fps.lua", -- Pistol Arena
+	[15555246249] = "DogsOfWar.lua", -- Dogs Of War
+	[121395544767340] = "DogsOfWar.lua", -- Dogs Of War mobile
 }
 
 
