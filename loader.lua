@@ -82,6 +82,7 @@ local games = {
 	[93370370069555] = "Fps.lua", -- CuteShot
 	[14518422161] = "Fps.lua", -- GunFight
 	[15514727567] = "Fps.lua", -- GunFight
+	[10260193230] = "MemeSea.lua", -- Meme Sea
 }
 
 
