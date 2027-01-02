@@ -12,7 +12,7 @@
 local UI_URL = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/LevianUI.lua"
 local SCRIPT_URL = "https://raw.githubusercontent.com/PanX77/Levian/refs/heads/main/PhonkChess.lua"
 local DISCORD = "https://discord.gg/Mc2YpMT2cF"
-local VERSION = "1.0.0"
+local VERSION = "1.0.1"
 
 local env = getgenv()
 
@@ -1741,6 +1741,8 @@ end
 ----------------------------------------------------------------------
 -- Hint on the board
 ----------------------------------------------------------------------
+-- how the hint looks: a strong fill (the board effects dim it), an outline, and a z-index well above the square
+local HINT_FILL, HINT_LINE, HINT_LIFT = 0.12, 3, 20
 local hintFrames = {}
 local hintUci = nil -- the move the drawn hint is for
 local function clearHint()
@@ -1781,23 +1783,32 @@ local function showHint(uci)
 		logOnce("noboard", "Could not find the board to draw the hint on")
 		return
 	end
-	local function mark(sq, color)
+	local function mark(sq, color, outline)
 		local ok, fr = pcall(function()
 			local host = board:FindFirstChild(sq)
 			local x = Instance.new("Frame")
 			x.Name = "LevianHint"
 			x.BackgroundColor3 = color
-			x.BackgroundTransparency = 0.45
+			x.BackgroundTransparency = HINT_FILL
 			x.BorderSizePixel = 0
 			x.Active = false
 			pcall(function()
 				x.Interactable = false
 			end)
+			-- a solid outline stays readable where the board effects dim the fill
+			pcall(function()
+				local line = Instance.new("UIStroke")
+				line.Color = outline
+				line.Thickness = HINT_LINE
+				line.Transparency = 0
+				line.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+				line.Parent = x
+			end)
 			if host then
 				-- the square's own frame follows the board when it is turned around
 				x.Size = UDim2.fromScale(1, 1)
 				x.Position = UDim2.fromScale(0, 0)
-				x.ZIndex = (tonumber(host.ZIndex) or 1) + 1
+				x.ZIndex = (tonumber(host.ZIndex) or 1) + HINT_LIFT
 				x.Parent = host
 			else
 				-- no frame for this square: place it by hand, white at the bottom unless I play black
@@ -1809,7 +1820,7 @@ local function showHint(uci)
 				end
 				x.Size = UDim2.fromScale(1 / 8, 1 / 8)
 				x.Position = UDim2.fromScale(col / 8, row / 8)
-				x.ZIndex = (tonumber(board.ZIndex) or 1) + 5
+				x.ZIndex = (tonumber(board.ZIndex) or 1) + HINT_LIFT
 				x.Parent = board
 			end
 			return x
@@ -1818,8 +1829,8 @@ local function showHint(uci)
 			hintFrames[#hintFrames + 1] = fr
 		end
 	end
-	mark(string.sub(uci, 1, 2), Color3.fromRGB(255, 200, 0))
-	mark(string.sub(uci, 3, 4), Color3.fromRGB(60, 220, 120))
+	mark(string.sub(uci, 1, 2), Color3.fromRGB(255, 190, 0), Color3.fromRGB(255, 245, 160))
+	mark(string.sub(uci, 3, 4), Color3.fromRGB(0, 255, 120), Color3.fromRGB(190, 255, 220))
 end
 
 ----------------------------------------------------------------------
