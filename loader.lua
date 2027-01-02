@@ -63,6 +63,7 @@ local games = {
 	[115517196855730] = "SA.lua", -- Sniper Arena Dash Arcade
 	[114302148100793] = "SA.lua", -- Sniper Arena Ranked Arcade
 	[97351083183660] = "SA.lua", -- Sniper Arena No Bots Ranked Arcade
+	[119317767324342] = "SA.lua", -- Sniper Arena No Bots Ranked Arcade Mobile
 	[90165746516953] = "SA.lua", -- Sniper Arena Matchmaking
 	[119259569670784] = "SA.lua", -- Sniper Arena arcade andro?
 	[96216501849190] = "SA.lua", -- Sniper Arena Arcade-Mobile
