@@ -86,6 +86,7 @@ local games = {
 	[15514727567] = "Fps.lua", -- GunFight
 	[10260193230] = "MemeSea.lua", -- Meme Sea
 	[130878180532794] = "RoChess.lua", -- RoChess
+	[98440368952605] = "PhonkChess.lua", -- Phonk Chess
 	
 }
 
